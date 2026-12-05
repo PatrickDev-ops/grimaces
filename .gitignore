@@ -1,0 +1,21 @@
+# sauvegardes locales
+sauvegarde_*
+# réglages et notes locales
+CLAUDE.md
+.claude/
+# essais et fichiers temporaires
+_test/
+*.tmp
+*.log
+*.bak
+~*
+Thumbs.db
+desktop.ini
+# images déjà intégrées en base64 dans grimaces.html
+images/
+# environnements Python
+.venv/
+venv/
+env/
+__pycache__/
+*.pyc
