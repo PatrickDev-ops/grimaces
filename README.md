@@ -14,6 +14,8 @@ Une appli de filtres rigolos pour le visage, directement dans le navigateur : pe
 
 Si l'appareil a du mal à suivre, un « mode léger » s'active tout seul.
 
+Sur téléphone et tablette, des réglages plus légers s'appliquent automatiquement. Le bouton **📊 Infos** affiche la version, le nombre d'images par seconde et les réglages utilisés ; on peut aussi y forcer le « mode téléphone ».
+
 L'image de la caméra est traitée sur l'appareil : l'appli ne l'envoie nulle part. Une connexion Internet est nécessaire pour charger la détection du visage (MediaPipe).
 
 ## Crédits

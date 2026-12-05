@@ -77,7 +77,13 @@
     #photo { font-size: 15px; padding: 0 8px; }
   }
   /* ---------- Crédits ---------- */
-  #credits-btn { position: fixed; left: 8px; top: calc(8px + env(safe-area-inset-top)); z-index: 3; min-height: 40px; padding: 0 12px; font-size: 14px; border-radius: 999px; opacity: .8; }
+  #coin { position: fixed; left: 8px; top: calc(8px + env(safe-area-inset-top)); z-index: 3; display: flex; gap: 6px; }
+  #coin button { min-height: 40px; padding: 0 11px; font-size: 14px; border-radius: 999px; opacity: .8; }
+  #infos { position: fixed; left: 8px; top: calc(56px + env(safe-area-inset-top)); z-index: 6; width: min(94vw, 330px); display: flex; flex-direction: column; gap: 8px;
+    background: rgba(14,14,18,.92); border: 2px solid rgba(255,255,255,.25); border-radius: 14px; padding: 12px; font-size: 15px; line-height: 1.55; }
+  #infos[hidden] { display: none; }
+  #infos-texte { white-space: pre-line; font-variant-numeric: tabular-nums; }
+  #infos button { min-height: 44px; font-size: 15px; white-space: normal; }
   #credits { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; background: #101014; padding-top: env(safe-area-inset-top); }
   #credits[hidden] { display: none; }
   #credits header { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; font-size: 20px; font-weight: 700; border-bottom: 1px solid rgba(255,255,255,.18); }
@@ -117,7 +123,12 @@
 </div>
 <div id="rec" hidden></div>
 <div id="cadre" hidden></div>
-<button id="credits-btn">ⓘ Crédits</button>
+<div id="coin"><button id="credits-btn">ⓘ Crédits</button><button id="infos-btn">📊 Infos</button></div>
+<div id="infos" hidden>
+  <div id="infos-texte"></div>
+  <button id="infos-tel"></button>
+  <button id="infos-fermer">✖ Fermer</button>
+</div>
 <div id="credits" hidden role="dialog" aria-label="Crédits">
   <header><span>ⓘ Crédits</span><button id="credits-fermer">✖ Fermer</button></header>
   <div id="credits-liste"></div>
@@ -709,6 +720,8 @@ const REGLAGES = {
 
   // ----- Fluidité : sous « minimum » images/seconde, la résolution de travail baisse -----
   fluidite:            { minimum: 18, aise: 26, retour: 4 },     // images/s : mode léger sous « minimum », retour au-dessus de « aise » pendant « retour » mesures
+  // téléphone : mêmes réglages en plus réactif ; détection une image sur deux au-delà de « detection_lente » (millisecondes)
+  fluidite_telephone:  { minimum: 24, aise: 28, retour: 4, detection_lente: 24, detection_rapide: 16 },
 };
 
 // Le panneau « Mélanger » : une ligne par catégorie, un seul choix par ligne.
@@ -891,6 +904,19 @@ const ORDRE = ["dents_lapin", "moustache_guidon", "moustache_gauloise", "moustac
 const GROSSIR_YEUX = 1.9;
 const GROSSIR_NEZ = 1.75;
 const NB_VISAGES = 3;
+// ---------- Téléphone ou tablette : réglages plus légers (sur PC, rien ne change) ----------
+const NUMERO = "2.0";                       // version affichée dans « Infos » ; à changer aussi dans index.html
+const lireReglage = (cle) => { try { return localStorage.getItem(cle); } catch { return null; } };
+const FORCE_TEL = lireReglage("grimaces-tel");                      // "oui", "non" ou rien (automatique)
+const AUTO_TEL = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+  || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  || (matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) <= 1024);
+const TEL = FORCE_TEL === "oui" || (FORCE_TEL !== "non" && AUTO_TEL);
+// visages cherchés : un seul sur téléphone (chercher les absents coûte cher), trois pour l'échange de visages
+const nbVisages = () => TEL && !choix.echange ? 1 : NB_VISAGES;
+// part des particules et des bestioles gardées (1 = tout)
+const densite = () => !TEL ? 1 : fluidite.niveau ? 0.45 : 0.7;
+const rienChoisi = () => Object.values(choix).every((v) => !v || (Array.isArray(v) && !v.length));
 // Contour du visage (pour que l'ombre des cheveux ne tombe que sur la peau).
 const OVALE = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
   152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
@@ -1064,10 +1090,10 @@ function toile(l, h, options) {
   return [c, c.getContext("2d", options)];
 }
 
-async function chargerImages() {
-  await Promise.all(Object.entries(window.IMAGES).map(async ([cle, source]) => {
+const poserObjet = (cle, valeur) => Object.defineProperty(objets, cle, { value: valeur, writable: true, enumerable: true, configurable: true });
+async function preparerImage(cle) {
     const img = new Image();
-    img.src = source;
+    img.src = window.IMAGES[cle];
     await img.decode();
     // Ombre floue calculée une seule fois : on dessine l'image hors champ, seule son ombre reste.
     const marge = Math.round(img.width * 0.08);
@@ -1077,9 +1103,26 @@ async function chargerImages() {
     g.shadowBlur = marge * 0.9;
     g.shadowOffsetX = loin;
     g.drawImage(img, marge - loin, marge);
-    objets[cle] = { img, ombre, marge, teintes: new Map(), reduites: new Map() };
-  }));
-  vieuxChapeau();
+    poserObjet(cle, { img, ombre, marge, teintes: new Map(), reduites: new Map() });
+}
+async function chargerImages() {
+  if (!TEL) {
+    await Promise.all(Object.keys(window.IMAGES).map(preparerImage));
+    vieuxChapeau();
+    return;
+  }
+  // Téléphone : une image n'est décodée que la première fois qu'on en a besoin (elle apparaît un instant après).
+  const demandes = new Set();
+  for (const cle of [...Object.keys(window.IMAGES), "chapeau_vieux"]) {
+    const base = cle === "chapeau_vieux" ? "chapeau" : cle;
+    Object.defineProperty(objets, cle, { configurable: true, get() {
+      if (!demandes.has(base)) {
+        demandes.add(base);
+        preparerImage(base).then(() => { if (base === "chapeau") vieuxChapeau(); }).catch((e) => console.warn("Image illisible :", base, e));
+      }
+      return undefined;
+    } });
+  }
 }
 // Le haut-de-forme délavé, couvert de poussière, rapiécé, déchiré, avec une toile d'araignée.
 function vieuxChapeau() {
@@ -1117,7 +1160,7 @@ function vieuxChapeau() {
   const [ombre, go] = toile(l + 2 * marge, h + 2 * marge);
   go.shadowColor = "rgba(0,0,0,0.55)"; go.shadowBlur = marge * 0.9; go.shadowOffsetX = 5000;
   go.drawImage(c, marge - 5000, marge);
-  objets.chapeau_vieux = { img: c, ombre, marge, teintes: new Map(), reduites: new Map() };
+  poserObjet("chapeau_vieux", { img: c, ombre, marge, teintes: new Map(), reduites: new Map() });
 }
 
 // Version de l'image éclaircie ou assombrie (par paliers, gardée en mémoire).
@@ -1145,13 +1188,86 @@ function imageEclairee(objet, lumiere) {
 }
 
 // ---------- Détection du visage ----------
+let visagesDemandes = NB_VISAGES;
 async function creerDetecteur(choix) {
   delegue = choix;
+  visagesDemandes = nbVisages();
   return FaceLandmarker.createFromOptions(vision, {
     baseOptions: { modelAssetPath: MODELE, delegate: choix },
     runningMode: "VIDEO",
-    numFaces: NB_VISAGES,
+    numFaces: visagesDemandes,
   });
+}
+
+// ---------- Téléphone : détection en arrière-plan, pour que l'image ne s'arrête pas pendant qu'on cherche le visage ----------
+const CODE_OUVRIER = `
+let detecteur = null;
+onmessage = async ({ data: m }) => {
+  try {
+    if (m.type === "creer") {
+      const lib = await import(m.version + "/vision_bundle.mjs");
+      const vision = await lib.FilesetResolver.forVisionTasks(m.version + "/wasm");
+      detecteur = await lib.FaceLandmarker.createFromOptions(vision, { baseOptions: { modelAssetPath: m.modele, delegate: m.delegue }, runningMode: "VIDEO", numFaces: m.visages });
+      postMessage({ type: "pret" });
+    } else if (m.type === "visages") {
+      await detecteur.setOptions({ numFaces: m.visages });
+      postMessage({ type: "regle" });
+    } else {
+      const debut = performance.now();
+      const trouves = detecteur.detectForVideo(m.image, m.temps).faceLandmarks;
+      m.image.close();
+      postMessage({ type: "points", trouves, duree: performance.now() - debut });
+    }
+  } catch (e) {
+    m.image?.close();
+    postMessage({ type: "echec", raison: String(e) });
+  }
+};`;
+function creerOuvrier(choixDelegue) {
+  return new Promise((reussi, rate) => {
+    const w = new Worker(URL.createObjectURL(new Blob([CODE_OUVRIER], { type: "text/javascript" })));
+    const d = { ouvrier: true, w, occupe: false, resultat: null };
+    let pret = false;
+    const echec = (raison) => {
+      clearTimeout(delai);
+      w.terminate();
+      if (!pret) return rate(new Error(raison));
+      if (detecteur !== d) return;
+      console.warn("Détection en arrière-plan en échec, retour à la méthode simple.", raison);
+      repliEnCours = true;
+      creerDetecteur("CPU").then((nouveau) => { detecteur = nouveau; repliEnCours = false; })
+        .catch(() => afficher("La détection du visage ne fonctionne pas sur cet appareil.", true));
+    };
+    const delai = setTimeout(() => echec("trop long à démarrer"), 45000);
+    w.onerror = (e) => echec(e.message || "erreur");
+    w.onmessage = ({ data: m }) => {
+      if (m.type === "echec") return echec(m.raison);
+      if (m.type === "pret") { pret = true; clearTimeout(delai); return reussi(d); }
+      d.occupe = false;
+      if (m.type === "points") { d.resultat = m.trouves; fluidite.detMs = fluidite.detMs ? fluidite.detMs * 0.9 + m.duree * 0.1 : m.duree; }
+    };
+    delegue = choixDelegue;
+    visagesDemandes = nbVisages();
+    w.postMessage({ type: "creer", version: VERSION, modele: new URL(MODELE, location.href).href, delegue: choixDelegue, visages: visagesDemandes });
+  });
+}
+// Envoie la dernière image caméra dès que l'arrière-plan est libre ; rend les points quand ils sont arrivés.
+function detecterAilleurs(d) {
+  const trouves = d.resultat;
+  d.resultat = null;
+  if (!d.occupe && video.currentTime !== dernierTemps) {
+    d.occupe = true;
+    if (nbVisages() !== visagesDemandes) {
+      visagesDemandes = nbVisages();
+      d.w.postMessage({ type: "visages", visages: visagesDemandes });
+    } else {
+      dernierTemps = video.currentTime;
+      createImageBitmap(video).then((image) => d.w.postMessage({ type: "image", image, temps: performance.now() }, [image]))
+        .catch(() => { d.occupe = false; });
+    }
+  }
+  detectionSautee = !trouves;
+  return trouves;
 }
 
 async function chargerDetecteur() {
@@ -1159,6 +1275,14 @@ async function chargerDetecteur() {
   FaceLandmarker = lib.FaceLandmarker;
   bibliotheque = lib;
   vision = await lib.FilesetResolver.forVisionTasks(VERSION + "/wasm");
+  if (TEL && window.Worker && window.OffscreenCanvas && window.createImageBitmap) {
+    try {
+      detecteur = await creerOuvrier("GPU");
+      return;
+    } catch (e) {
+      console.warn("Détection en arrière-plan impossible ici.", e);
+    }
+  }
   try {
     detecteur = await creerDetecteur("GPU");
   } catch (e) {
@@ -1167,13 +1291,26 @@ async function chargerDetecteur() {
   }
 }
 
-let repliEnCours = false, compteDetection = 0;
+let repliEnCours = false, compteDetection = 0, detectionSautee = false;
 function detecter() {
-  if (!detecteur || repliEnCours || video.currentTime === dernierTemps) return null;
-  if (pistes.length && ++compteDetection % fluidite.pas) return null;
+  detectionSautee = false;
+  if (!detecteur || repliEnCours) return null;
+  if (detecteur.ouvrier) return detecterAilleurs(detecteur);
+  if (video.currentTime === dernierTemps) return null;
+  if (nbVisages() !== visagesDemandes) {                            // échange de visages activé ou coupé (téléphone)
+    visagesDemandes = nbVisages();
+    repliEnCours = true;
+    detecteur.setOptions({ numFaces: visagesDemandes }).catch((e) => console.warn("Réglage du détecteur :", e)).finally(() => { repliEnCours = false; });
+    return null;
+  }
+  if (pistes.length && ++compteDetection % fluidite.pas) { detectionSautee = true; return null; }
   dernierTemps = video.currentTime;
   try {
-    return detecteur.detectForVideo(video, performance.now()).faceLandmarks;
+    const debut = performance.now();
+    const trouves = detecteur.detectForVideo(video, debut).faceLandmarks;
+    const duree = performance.now() - debut;
+    fluidite.detMs = fluidite.detMs ? fluidite.detMs * 0.9 + duree * 0.1 : duree;
+    return trouves;
   } catch (e) {
     console.warn("Détection en échec.", e);
     if (delegue === "GPU") {
@@ -1191,10 +1328,22 @@ async function ouvrirCamera() {
     throw Object.assign(new Error(), { name: "NonSecurise" });
   }
   video.srcObject = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+    video: TEL ? { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }
+      : { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
     audio: false,
   });
   await video.play();
+  video.requestVideoFrameCallback?.(suivreCamera);
+}
+// Compte les images vraiment envoyées par la caméra.
+let imageNeuve = true, imagesCamera = 0, imagesVues = 0, dernierRendu = 0;
+let numeroCamera = null;
+function suivreCamera(temps, infos) {
+  imageNeuve = true; imagesVues++;
+  // « presentedFrames » compte aussi les images arrivées pendant que la page était occupée
+  imagesCamera += numeroCamera === null ? 1 : Math.max(1, (infos?.presentedFrames ?? numeroCamera + 1) - numeroCamera);
+  numeroCamera = infos?.presentedFrames ?? null;
+  video.requestVideoFrameCallback(suivreCamera);
 }
 
 function messageCamera(e) {
@@ -1226,6 +1375,7 @@ function lisser(visages) {
     }
     if (!piste) return { points: brut, brut: structuredClone(brut), lumiere: null, nettete: null, vu: maintenant, graine: Math.random() * 5 };
     libres.delete(piste);
+    if (TEL) piste.elan = elanDe(piste.brut, brut, largeur);
     for (const i of POINTS) {
       const a = piste.points[i], b = brut[i];
       const vitesse = Math.hypot(b.x - a.x, b.y - a.y) / largeur;
@@ -1241,6 +1391,26 @@ function lisser(visages) {
   // Un visage perdu un très court instant reste affiché pour éviter le clignotement.
   for (const p of libres) if (maintenant - p.vu < 150 && suite.length < NB_VISAGES) suite.push(p);
   pistes = suite;
+}
+
+// Téléphone : les images sans nouveaux points prolongent le mouvement en cours (la détection suivante
+// corrige). Rien si la tête est presque immobile (pas de tremblement) ou fait un bond.
+let sansPoints = 0, ecartImages = 1, detectionsFaites = 0;           // images affichées entre deux détections
+function elanDe(avant, apres, largeur) {
+  if (ecartImages < 2 || !avant) return null;
+  const d = Math.hypot(apres[1].x - avant[1].x, apres[1].y - avant[1].y) / largeur;
+  if (d < 0.008 || d > 0.25) return null;
+  const e = new Float32Array(POINTS.length * 2), part = 0.8 / ecartImages;
+  for (const i of POINTS) { e[2 * i] = (apres[i].x - avant[i].x) * part; e[2 * i + 1] = (apres[i].y - avant[i].y) * part; }
+  return { e, reste: Math.min(3, ecartImages - 1) };
+}
+function prolonger() {
+  for (const piste of pistes) {
+    const elan = piste.elan;
+    if (!elan) continue;
+    for (const i of POINTS) { piste.points[i].x += elan.e[2 * i]; piste.points[i].y += elan.e[2 * i + 1]; }
+    if (--elan.reste <= 0) piste.elan = null;
+  }
 }
 
 // Repères utiles d'un visage.
@@ -2554,25 +2724,38 @@ const SONS = {
 };
 // ---------- Sons enregistrés (intégrés en bas du fichier, sources dans CREDITS.txt) ----------
 let sonsReels = null, chargementSons = null;
-function chargerSonsReels() {
+async function lireSon(source) {
+  const octets = Uint8Array.from(atob(source.split(",")[1]), (c) => c.charCodeAt(0));
+  const tampon = await audio.decodeAudioData(octets.buffer);
+  // la compression ajoute un petit silence au début : on démarre au premier son
+  const debut = Math.max(0, tampon.getChannelData(0).findIndex((v) => Math.abs(v) > 0.03)) / tampon.sampleRate;
+  return { tampon, debut };
+}
+// Téléphone : chaque famille de sons n'est décodée qu'à son premier usage.
+const familles = {};
+function decoderFamille(genre) {
+  return familles[genre] ??= Promise.all(window.SONS_REELS[genre].map(lireSon))
+    .then((liste) => { Object.defineProperty(sonsReels, genre, { value: liste, writable: true, enumerable: true, configurable: true }); })
+    .catch((e) => console.warn("Sons enregistrés illisibles.", e));
+}
+function chargerSonsReels(genre) {
   if (!audio) return Promise.resolve(null);
+  if (TEL) {
+    if (!sonsReels) {
+      sonsReels = {};
+      for (const g in window.SONS_REELS) Object.defineProperty(sonsReels, g, { configurable: true, enumerable: true, get() { decoderFamille(g); return undefined; } });
+    }
+    return (window.SONS_REELS[genre] ? decoderFamille(genre) : Promise.resolve()).then(() => sonsReels);
+  }
   return chargementSons ??= (async () => {
     const lus = {};
-    for (const [genre, liste] of Object.entries(window.SONS_REELS)) {
-      lus[genre] = await Promise.all(liste.map(async (source) => {
-        const octets = Uint8Array.from(atob(source.split(",")[1]), (c) => c.charCodeAt(0));
-        const tampon = await audio.decodeAudioData(octets.buffer);
-        // la compression ajoute un petit silence au début : on démarre au premier son
-        const debut = Math.max(0, tampon.getChannelData(0).findIndex((v) => Math.abs(v) > 0.03)) / tampon.sampleRate;
-        return { tampon, debut };
-      }));
-    }
+    for (const [g, liste] of Object.entries(window.SONS_REELS)) lus[g] = await Promise.all(liste.map(lireSon));
     return (sonsReels = lus);
   })().catch((e) => { console.warn("Sons enregistrés illisibles.", e); chargementSons = null; return null; });
 }
 let finRire = 0;
 async function rireDemoniaque() {
-  const son = (await chargerSonsReels())?.rire?.[0];
+  const son = (await chargerSonsReels("rire"))?.rire?.[0];
   if (!son || muet || audio.currentTime < finRire) return;
   const r = REGLAGES.rire, source = audio.createBufferSource();
   source.buffer = son.tampon;
@@ -4016,7 +4199,7 @@ function flammes(p, m, piste, t, dt) {
   const liste = piste.feu ??= [];
   const { b, W, o, dx, dy } = sortieBouche(p, m);
   if (piste.decl.bouche.actif) {
-    piste.reste = (piste.reste ?? 0) + dt * reg.debit;
+    piste.reste = (piste.reste ?? 0) + dt * reg.debit * densite();
     while (piste.reste >= 1) {
       piste.reste--;
       const eventail = (Math.random() - 0.5) * reg.eventail;
@@ -4385,8 +4568,9 @@ function gerbeEtoiles(p, R, oeil, signe, age, e) {
   const reg = REGLAGES.etoile, W = R.W, h = hasard(1 + (Math.floor((e.debut || 0) * 997) % 99991));
   const o = entreDeux(p[oeil.haut[0]], p[oeil.haut[8]], 0.4);
   ctx.save();
-  for (let i = 0; i < reg.gerbe; i++) {
-    const angle = -1.75 + 2.45 * (i + h() * 0.9) / reg.gerbe, vitesse = W * (1.1 + h() * 2.1), retard = h() * 0.4;
+  const gerbe = Math.round(reg.gerbe * densite());
+  for (let i = 0; i < gerbe; i++) {
+    const angle = -1.75 + 2.45 * (i + h() * 0.9) / gerbe, vitesse = W * (1.1 + h() * 2.1), retard = h() * 0.4;
     const vie = 0.75 + h() * 0.75, taille = W * (0.038 + h() * 0.055), couleur = ["#ffe45c", "#ffffff", "#ffc21a", "#ff9ee0", "#9fe3ff"][h() * 5 | 0], tour = h() * 6, a = age - retard;
     if (a <= 0 || a >= vie) continue;
     const ou = (a) => {
@@ -4849,7 +5033,10 @@ function barbe(p, m, piste) {
 const SEGMENTEURS = {
   // « selfie » à plusieurs classes : fond, cheveux, peau du corps, peau du visage, habits, « autres » (objets, fauteuil…)
   multi: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite",
+  // téléphone, silhouette seule : modèle « selfie » simple, environ 60 fois plus petit
+  leger: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite",
 };
+const modeleDecoupage = (types) => TEL && !types.includes("multi") ? "leger" : "multi";
 const segm = { modeles: {}, enCours: {}, masques: null, affiche: null, pose: null, sautees: 0, duree: 0 };
 const entreeSeg = toile(320, 180);
 
@@ -4944,7 +5131,7 @@ const affineur = (() => {
   let octets = null;
   return (image, carte, ml, mh) => {
     if (gl.isContextLost()) return null;
-    const l = Math.min(960, image.width), h = Math.round(l * image.height / image.width);
+    const l = Math.min(TEL ? 360 : 960, image.width), h = Math.round(l * image.height / image.width);
     if (c.width !== l || c.height !== h) { c.width = l; c.height = h; }
     gl.viewport(0, 0, l, h);
     if (octets?.length !== ml * mh) octets = new Uint8Array(ml * mh);
@@ -4986,11 +5173,12 @@ function zonesVisages(ml, mh) {
   for (const { points: p } of pistes) {
     const H = Math.max(1, dist(p[10], p[152])), W = Math.max(1, mesures(p).largeur3D), c = p[152];
     const vx = (p[152].x - p[10].x) / H, vy = (p[152].y - p[10].y) / H;
-    for (let y = 0, i = 0; y < mh; y++) {
-      const dy = (y + 0.5) * ecran.height / mh - c.y, bs = dy / H;
+    const saut = TEL ? 2 : 1;                                       // téléphone : un point sur « saut », recopié sur ses voisins
+    for (let y = 0; y < mh; y += saut) {
+      const dy = (y + saut / 2) * ecran.height / mh - c.y, bs = dy / H;
       const demi = suite_de_points(CORPS, bs);
-      for (let x = 0; x < ml; x++, i++) {
-        const dx = (x + 0.5) * ecran.width / ml - c.x, as = Math.abs(dx) / W;
+      for (let x = 0, i = y * ml; x < ml; x += saut, i += saut) {
+        const dx = (x + saut / 2) * ecran.width / ml - c.x, as = Math.abs(dx) / W;
         const at = (dx * vy - dy * vx) / W, bt = (dx * vx + dy * vy) / H;       // dans le sens de la tête penchée
         const tete = 1 - rampe(0.93, 1.07, Math.hypot(at / 0.88, (bt + 0.7) / 0.98));
         const corps = demi > 0 ? 1 - rampe(demi - 0.08, demi + 0.1, as) : 0;
@@ -5004,6 +5192,12 @@ function zonesVisages(ml, mh) {
         const peau = Math.max(visage, cou);
         if (peau > zones.peau[i]) zones.peau[i] = peau;
       }
+    }
+  }
+  if (TEL) for (const t of [zones.silhouette, zones.habits, zones.peau]) {
+    for (let y = 0; y < mh; y += 2) {
+      for (let x = 0; x + 1 < ml; x += 2) t[y * ml + x + 1] = t[y * ml + x];
+      if (y + 1 < mh) t.copyWithin((y + 1) * ml, y * ml, (y + 1) * ml);
     }
   }
   return zones;
@@ -5028,11 +5222,11 @@ function remplirVisages(source) {
 }
 
 function lancerSegmentation(types, masques, forcer) {
-  const modele = segm.modeles.multi;
-  if (!modele) { chargerSegmenteur("multi"); return; }
+  const nom = forcer ? "multi" : modeleDecoupage(types), modele = segm.modeles[nom];
+  if (!modele) { chargerSegmenteur(nom); return; }
   const silhouette = types.includes("simple"), couleurs = types.includes("multi");
   const [c, g] = entreeSeg;
-  const l = 256, h = Math.round(256 * ecran.height / ecran.width);
+  const l = TEL ? Math.round(256 * Math.min(1, ecran.width / ecran.height)) : 256, h = Math.round(l * ecran.height / ecran.width);
   if (c.width !== l || c.height !== h) { c.width = l; c.height = h; }
   g.drawImage(ecran, 0, 0, l, h);                                   // exactement l'image affichée (déjà en miroir)
   const debut = performance.now();
@@ -5053,7 +5247,8 @@ function lancerSegmentation(types, masques, forcer) {
       if (silhouette) {
         // cheveux et habits seulement là où la forme le permet ; hors de la forme, seule une peau très sûre reste (mains)
         const fg = segm.personne?.length === ml * mh ? segm.personne : (segm.personne = new Float32Array(ml * mh));
-        for (let i = 0; i < fg.length; i++) fg[i] = Math.min(1, a[2][i] * Math.max(z.silhouette[i], rampe(0.6, 0.9, a[2][i])) + a[3][i] + a[1][i] * z.silhouette[i] + a[4][i] * z.habits[i]);
+        if (a.length < 5) for (let i = 0; i < fg.length; i++) fg[i] = a[0][i] * Math.max(z.silhouette[i], rampe(0.85, 0.98, a[0][i]));   // modèle simple : « la personne »
+        else for (let i = 0; i < fg.length; i++) fg[i] = Math.min(1, a[2][i] * Math.max(z.silhouette[i], rampe(0.6, 0.9, a[2][i])) + a[3][i] + a[1][i] * z.silhouette[i] + a[4][i] * z.habits[i]);
         const fin = affineur?.(ecran, fg, ml, mh);
         if (fin) masques.personne = { c: remplirVisages(fin) };
         else {
@@ -5076,7 +5271,7 @@ function segmenter(types) {
   // PC lent : le découpage n'est calculé qu'une image sur deux, jamais quand la tête bouge vite. L'image sautée
   // réutilise le masque, recalé sur la tête : il reste aligné, sans traînée.
   const complet = (!types.includes("simple") || masques.personne) && (!types.includes("multi") || masques.peau);
-  const ecart = complet && segm.sautees < 1 && (segm.duree > 18 || fluidite.niveau) ? deplacement(segm.pose, poseVisages()) : null;
+  const ecart = complet && segm.sautees < (TEL && fluidite.niveau ? 3 : 1) && (TEL || segm.duree > 18 || fluidite.niveau) ? deplacement(segm.pose, poseVisages()) : null;
   if (ecart) { segm.sautees++; segm.affiche = recaler(masques, ecart); return; }
   lancerSegmentation(types, masques);
   segm.affiche = masques;
@@ -7407,18 +7602,18 @@ function pose(membre, phase, foulee) {
     return [x + dx * k, y * (1 - 0.07 * leve * k)];
   }) };
 }
-function dessinerMembre(image, f, membre, j, ombre = 0, epais = 1, k = 1) {
+function dessinerMembre(image, f, membre, j, ombre = 0, epais = 1, k = 1, g = ctx) {
   for (let n = 0; n < membre.s.length; n++) {
     const s = membre.s[n], a = j[n], b = j[n + 1];
     const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy);
     if (l < 0.002) continue;
-    ctx.save();
-    ctx.translate(a[0], a[1] + ombre * (n + 1) / membre.s.length);
-    ctx.rotate(Math.atan2(dy, dx));
-    ctx.scale(l / s.l, membre.miroir * epais / f.BL);
+    g.save();
+    g.translate(a[0], a[1] + ombre * (n + 1) / membre.s.length);
+    g.rotate(Math.atan2(dy, dx));
+    g.scale(l / s.l, membre.miroir * epais / f.BL);
     const [x, y, w, h] = s.r;
-    ctx.drawImage(image, x * k, y * k, w * k, h * k, -s.ox, -s.oy, w, h);
-    ctx.restore();
+    g.drawImage(image, x * k, y * k, w * k, h * k, -s.ox, -s.oy, w, h);
+    g.restore();
   }
 }
 // T : [a b c d e f], d'unités « longueur de corps » (tête vers les x positifs) à l'écran.
@@ -7442,18 +7637,43 @@ function dessinerBestiole(nom, T, b, t, lumiere, alpha = 1) {
     ctx.restore();
   };
   // antennes du cafard : longs fils dessinés, qui fouettent l'air
-  const fils = (couleur, epais) => {
+  const fils = (couleur, epais, ctx2 = ctx) => {
     if (nom !== "cafard") return;
-    ctx.strokeStyle = couleur; ctx.lineCap = "round";
+    ctx2.strokeStyle = couleur; ctx.lineCap = "round";
     for (const s of [-1, 1]) {
       const bat = Math.sin(t * 5.3 + s * 2 + b.graine) * 0.16 + Math.sin(t * 13 + s) * 0.04;
-      ctx.lineWidth = epais;
-      ctx.beginPath(); ctx.moveTo(0.46, s * 0.045);
-      ctx.bezierCurveTo(0.78, s * 0.17, 1.02, s * (0.42 + bat), 1.42, s * (0.5 + bat * 2.1));
-      ctx.stroke();
+      ctx2.lineWidth = epais;
+      ctx2.beginPath(); ctx.moveTo(0.46, s * 0.045);
+      ctx2.bezierCurveTo(0.78, s * 0.17, 1.02, s * (0.42 + bat), 1.42, s * (0.5 + bat * 2.1));
+      ctx2.stroke();
     }
   };
   const L = taille;                                                 // longueur du corps à l'écran
+  if (TEL) {                                                        // téléphone : bête dessinée d'avance, 2 dessins au lieu de 25
+    const image = imageEclairee(B.images[niveau], Math.round(lumiere * 10) / 10);
+    const cran = Math.floor((((b.phase % 1) + 1) % 1) * 8), cle = `${niveau}_${cran}_${Math.round(lumiere * 10)}`;
+    let vignette = (B.vignettes ??= new Map()).get(cle);
+    if (!vignette) {
+      const u = f.BL * k, [c, g] = toile(Math.ceil(3.2 * u), Math.ceil(2.4 * u));
+      g.setTransform(u, 0, 0, u, 1.6 * u, 1.2 * u);
+      fils("rgba(74,40,20,0.95)", 0.02, g);
+      B.antennes.forEach((m) => dessinerMembre(image, f, m, m.j, 0, r.epais, k, g));
+      B.pattes.forEach((m) => dessinerMembre(image, f, m, pose(m, cran / 8, r.foulee).j, 0, r.epais, k, g));
+      const [x, y, w, h] = f.corps.r;
+      g.scale(1 / f.BL, 1 / f.BL);
+      g.drawImage(image, x * k, y * k, w * k, h * k, -f.corps.ox, -f.corps.oy, w, h);
+      B.vignettes.set(cle, (vignette = c));
+    }
+    ctx.save();
+    ctx.setTransform(T[0], T[1], T[2], T[3], T[4] + L * r.ombre * 0.35, T[5] + L * r.ombre);
+    ctx.globalAlpha = 0.52 * alpha;
+    corps(peau);
+    ctx.setTransform(T[0], T[1], T[2], T[3], T[4], T[5]);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(vignette, -1.6, -1.2, 3.2, 2.4);
+    ctx.restore();
+    return;
+  }
   // 1) ombre douce, un peu décalée vers le bas : elle s'écarte sous les pattes levées
   ctx.save();
   ctx.setTransform(T[0], T[1], T[2], T[3], T[4] + L * r.ombre * 0.35, T[5] + L * r.ombre);
@@ -7539,7 +7759,7 @@ function bestiolesSurVisage(p, m, piste, t, dt) {
       const [x, y] = [[215, 470], [550, 520], [300, 200], [480, 250], [250, 590], [520, 400], [384, 160], [190, 370], [575, 330], [330, 660], [440, 640], [260, 280]][(i * 5 + (nom === "cafard" ? 1 : 0)) % 12];
       return nouvelleBete(nom, x + (Math.random() - 0.5) * 60, y + (Math.random() - 0.5) * 60, Math.random() * 6.28);
     });
-    for (const b of liste) {
+    for (const b of liste.slice(0, Math.max(1, Math.round(liste.length * densite())))) {
       avancer(b, dt, true);
       const q = placeSurPeau(p, b, signe);
       if (q) dessinerBestiole(nom, q.T, b, t, lum, q.voir);
@@ -7561,7 +7781,7 @@ function bestiolesDeBouche(p, m, piste, t, dt) {
     if (!choix.bestioles.includes(choisi)) { e.bouche = e.bouche.filter((q) => q.nom !== nom); continue; }
     e.attente[nom] = Math.max(0, (e.attente[nom] ?? 0) - dt);
     if (!ouverte) { e.attente[nom] = Math.min(e.attente[nom], 0.12); continue; }
-    if (e.attente[nom] > 0 || e.bouche.filter((q) => q.nom === nom).length >= r.maxi) continue;
+    if (e.attente[nom] > 0 || e.bouche.filter((q) => q.nom === nom).length >= Math.max(1, Math.round(r.maxi * densite() * (TEL ? 0.75 : 1)))) continue;
     e.attente[nom] = r.rythme * (0.7 + Math.random() * 0.6);
     const a = directionSortie();
     const bas = Math.sin(a) > 0, W0 = largeurModele();
@@ -7825,7 +8045,8 @@ const PAILLETTES = (() => {
 function paillettes(p, m, piste, t) {
   const W = m.largeur3D, R = repere(p);
   ctx.save();
-  for (const g of PAILLETTES) {
+  for (const [rang, g] of PAILLETTES.entries()) {
+    if (TEL && (rang * 0.618) % 1 > densite()) continue;
     const q = g.cheveu ? R.depuis(g.cheveu[0] * W, g.cheveu[1] * W) : surFace(p, g.x, g.y);
     if (!q) continue;
     const eclat = Math.pow(Math.max(0, Math.sin(t * g.f + g.p)), 5), r = W * 0.0075 * g.t;
@@ -7858,8 +8079,8 @@ function coeur(x, y, r, angle, alpha) {
 function coeursVolants(p, m, piste, t, dt) {
   const W = m.largeur3D, R = repere(p), r = REGLAGES.coeurs;
   const e = piste.coeurs ??= { liste: [], attente: 0 };
-  if ((e.attente -= dt) <= 0 && e.liste.length < 16) {
-    e.attente = r.rythme * (0.7 + Math.random() * 0.6);
+  if ((e.attente -= dt) <= 0 && e.liste.length < 16 * densite()) {
+    e.attente = r.rythme * (0.7 + Math.random() * 0.6) / densite();
     const s = Math.random() > 0.5 ? 1 : -1;
     const o = R.depuis(s * W * (0.4 + Math.random() * 0.22), W * (-0.1 + Math.random() * 0.45));
     e.liste.push({ x: o.x, y: o.y, vx: s * W * (0.08 + Math.random() * 0.16), vy: -W * (0.25 + Math.random() * 0.2), r: W * r.taille * (0.6 + Math.random() * 0.8), age: 0, p: Math.random() * 6 });
@@ -7952,7 +8173,7 @@ function demarrerAmbiance(nom) {
   sortie.gain.setValueAtTime(0, t); sortie.gain.linearRampToValueAtTime(1, t + 0.7);
   sortie.connect(sortieSon);
   const a = vivant.ambiance = { nom, sortie, noeuds };
-  const boucle = (cle, periode, volume) => chargerSonsReels().then((lus) => {
+  const boucle = (cle, periode, volume) => chargerSonsReels(cle).then((lus) => {
     const son = lus?.[cle]?.[0];
     if (!son || vivant.ambiance !== a) return;
     const source = n(audio.createBufferSource()), v = gain(volume);
@@ -8195,7 +8416,7 @@ function neige(t, devant) {
   ctx.save();
   ctx.fillStyle = "#fff";
   for (const f of particules.neige) {
-    if (f.devant !== devant) continue;
+    if (f.devant !== devant || (TEL && f.p / 7 > densite())) continue;
     const y = ((f.y + t * f.v * (devant ? 0.13 : 0.075)) % 1) * (h + 30) - 15;
     const x = (((f.x + t * 0.012 + Math.sin(t * 0.9 + f.p) * 0.012) % 1) + 1) % 1 * l;
     const r = h * (devant ? 0.0045 + f.r * 0.0075 : 0.0022 + f.r * 0.0032);
@@ -8432,14 +8653,14 @@ function neigePosee(p, piste, dt) {
   if (bouge > 0.07) n.flocons.splice(0, Math.ceil(n.flocons.length * 0.12));
   surVisage(p, (g, W, L) => {
     const coiffe = !sansBonnet(), haut = (L(10).y + W * 0.17 - W * (coiffe ? 0.78 : 0.66)) / W;
-    for (n.reste += dt * 16; n.reste >= 1; n.reste--) {
+    for (n.reste += dt * 16 * densite(); n.reste >= 1; n.reste--) {
       const o = Math.random();
       let x, y;
       if (o < 0.62) { x = (Math.random() - 0.5) * 1.05; y = haut + x * x * 0.95 + Math.random() * 0.07; }                       // sommet
       else if (o < 0.72) { x = (Math.random() - 0.5) * 0.2; y = haut - 0.17 + x * x * 3 + Math.random() * 0.04; if (!coiffe) continue; }   // pompon
       else { const s = Math.random() > 0.5 ? 1 : -1; x = s * (0.47 + Math.random() * 0.13); y = L(10).y / W + 0.2 + Math.random() * 0.62; }  // cheveux sur les côtés
       n.flocons.push({ x, y, r: 0.011 + Math.random() * 0.019 });
-      if (n.flocons.length > 240) n.flocons.shift();
+      while (n.flocons.length > 240 * densite()) n.flocons.shift();
     }
     g.fillStyle = "rgba(255,255,255,0.93)";
     g.beginPath();
@@ -8532,7 +8753,7 @@ function sortieDeBouche(visages, t, dt, genre) {
     v.piste.parle = quiParle(v);
     if (!v.piste.parle) continue;
     const q = entreDeux(v.p[13], v.p[14], 0.5), W = dist(v.p[234], v.p[454]);
-    v.piste.souffle = (v.piste.souffle ?? 0) + dt * (genre === "mer" ? 15 : 13);
+    v.piste.souffle = (v.piste.souffle ?? 0) + dt * (genre === "mer" ? 15 : 13) * densite();
     for (; v.piste.souffle >= 1; v.piste.souffle--) {
       const s = Math.random() > 0.5 ? 1 : -1;
       liste.push(genre === "mer"
@@ -8628,12 +8849,12 @@ function etatAnge(visages, t) {
     Object.assign(ange, { phase: "ange", depuis: t, restant: tirerDelai(), avant: t });
     chargerSegmenteur("multi");                                      // prêt d'avance : cheveux gris de la sorcière
     peinture("sorciere");                                            // peau peinte d'avance : pas d'à-coup au sursaut
-    activerSon(); chargerSonsReels();
+    activerSon(); chargerSonsReels("cri");
   }
   const dt = Math.min(3, Math.max(0, t - (ange.avant ?? t)));      // un à-coup de préparation compte aussi dans le délai
   ange.avant = t;
   if (ange.phase === "ange") {
-    ange.restant -= dt;                                             // le délai court même si le visage est perdu un instant
+    if (!TEL || segm.modeles.multi || t - ange.depuis > 20) ange.restant -= dt;   // le délai court même si le visage est perdu un instant
     const bee = r.bouche && t - ange.depuis > 1.5 && visages.some(({ piste }) => piste.decl?.grande?.actif && piste.decl.grande.debut > ange.depuis + 1.5);
     if (visages.length && (ange.restant <= 0 || bee || (TEST.actif && TEST.forcer.sursaut))) {
       Object.assign(ange, { phase: "sorciere", depuis: t, sursauts: ange.sursauts + 1, neuve: true });
@@ -8930,21 +9151,30 @@ function sursaut(visages, t) {
 // =====================================================================
 // niveau 0 = normal ; 1 = mode léger ; 2 = très léger. En mode léger : image réduite,
 // visage cherché et fond séparé une image sur deux.
-const COTES = [1280, 848, 640];
-const fluidite = { niveau: 0, pas: 1, images: 0, depuis: 0, avant: 0, ips: 0, lent: 0, bonnes: 0, retour: 0, sorti: -1e9, mesures: 0 };
+const COTES = TEL ? [640, 540, 440] : [1280, 848, 640];
+const fluidite = { niveau: 0, detMs: 0, detLente: false, camera: 0, pas: 1, images: 0, depuis: 0, avant: 0, ips: 0, lent: 0, bonnes: 0, retour: 0, sorti: -1e9, mesures: 0 };
 function surveillerFluidite(maintenant) {
-  const f = fluidite, r = REGLAGES.fluidite;
+  const f = fluidite;
+  let r = REGLAGES.fluidite;
+  if (TEL) {                                                      // seuils plus réactifs, sans jamais exiger plus que la caméra
+    const t = REGLAGES.fluidite_telephone, cam = f.camera || 30;
+    r = { minimum: Math.min(t.minimum, cam * 0.82), aise: Math.min(t.aise, cam * 0.92), retour: t.retour };
+    f.detLente = f.detMs > t.detection_lente ? true : f.detMs < t.detection_rapide ? false : f.detLente;
+  }
   if (TEST.leger !== undefined) f.niveau = TEST.leger;
-  f.pas = f.niveau ? 2 : 1;                                       // visage cherché 1 image sur « pas »
+  f.pas = f.niveau || f.detLente ? 2 : 1;                         // visage cherché 1 image sur « pas »
   const trou = maintenant - f.avant > 600 || document.hidden;     // onglet caché : mesure ignorée
   f.avant = maintenant;
-  if (trou || !detecteur) { f.images = 0; f.depuis = maintenant; return; }
+  if (trou || !detecteur) { f.images = 0; f.depuis = maintenant; imagesCamera = 0; return; }
   f.images++;
   const duree = maintenant - f.depuis;
   if (duree < 2000) return;
   f.ips = f.images * 1000 / duree;
-  f.images = 0; f.depuis = maintenant;
-  if (++f.mesures <= 2 || TEST.leger !== undefined) return;       // le temps que tout se mette en route
+  f.camera = imagesCamera * 1000 / duree;
+  f.detections = detectionsFaites * 1000 / duree;
+  detectionsFaites = 0;
+  f.images = 0; imagesCamera = 0; f.depuis = maintenant;
+  if (++f.mesures <= (TEL ? 1 : 2) || TEST.leger !== undefined) return;       // le temps que tout se mette en route
   f.lent = f.ips < r.minimum ? f.lent + 1 : 0;
   f.bonnes = f.niveau && f.ips > r.aise ? f.bonnes + 1 : 0;
   if (f.lent >= (f.ips < r.minimum * 0.7 ? 1 : 2) && f.niveau < COTES.length - 1) {
@@ -8960,7 +9190,7 @@ function surveillerFluidite(maintenant) {
     f.bonnes = 0;
     if (!f.niveau) { f.sorti = maintenant; bandeauTemporaire("✨ Retour à la qualité normale."); }
   }
-  f.pas = f.niveau ? 2 : 1;
+  f.pas = f.niveau || f.detLente ? 2 : 1;
 }
 
 // ---------- Boucle d'affichage ----------
@@ -8970,7 +9200,7 @@ function bandeauTemporaire(texte) { annonce = { texte, jusqua: performance.now()
 function actualiserBandeau(nombre) {
   const lignes = [];
   if (detecteur && !calibrage.fait) lignes.push("😐 Garde un visage normal 2 secondes");
-  if (detecteur && besoinSegmentation().length && !segm.modeles.multi) lignes.push("⏳ Préparation du découpage…");
+  if (detecteur && besoinSegmentation().length && !segm.modeles[modeleDecoupage(besoinSegmentation())]) lignes.push("⏳ Préparation du découpage…");
   if (choix.fou.includes("fondant") && pistes.some((x) => x.immo && !x.immo.fonte)) lignes.push("🫠 Reste à peu près tranquille 3 secondes…");
   if (performance.now() < annonce.jusqua) lignes.push(annonce.texte);
   const texte = lignes.join("\n");
@@ -8997,13 +9227,18 @@ let dernierDessin = null, numeroImage = 0;
 function dessiner(temps) {
   requestAnimationFrame(dessiner);
   if (video.readyState < 2 || !video.videoWidth) return;
+  if (TEL) {                                                        // inutile de redessiner deux fois la même image caméra
+    if (imagesVues > 5 && !imageNeuve && temps - dernierRendu < 100) return;
+    imageNeuve = false; dernierRendu = temps;
+  }
   surveillerFluidite(temps);
   const echelle = Math.min(1, COTES[fluidite.niveau] / Math.max(video.videoWidth, video.videoHeight));
   const l = Math.round(video.videoWidth * echelle), h = Math.round(video.videoHeight * echelle);
   if (ecran.width !== l || ecran.height !== h) redimensionner(l, h);
 
   const nouveaux = detecter();
-  if (nouveaux) lisser(nouveaux);
+  if (nouveaux) { ecartImages = sansPoints + 1; sansPoints = 0; detectionsFaites++; lisser(nouveaux); }
+  else if (TEL && detectionSautee) { sansPoints++; prolonger(); }
 
   // Image caméra en miroir.
   const miroirCamera = () => {
@@ -9028,9 +9263,13 @@ function dessiner(temps) {
   const fou = (nom) => choix.fou.includes(nom);
   // Lumière et netteté relues une image sur six : la relecture de l'image est coûteuse.
   numeroImage++;
-  visages.forEach(({ piste, m }) => {
+  if (!TEL) visages.forEach(({ piste, m }) => {
     if (piste.lumiere === null || numeroImage % 12 === 0) mesurerLumiere(piste, m);
     if (piste.nettete === null || numeroImage % 12 === 6) mesurerNettete(piste, m);
+  });
+  else if (!rienChoisi()) visages.forEach(({ piste, m }) => {       // « Aucun » : aucune relecture de l'image
+    if (piste.lumiere === null || numeroImage % 30 === 0) mesurerLumiere(piste, m);
+    piste.nettete = 0.6;                                            // netteté fixe : mesure trop coûteuse
   });
   if (fou("fondant")) visages.forEach(({ piste }) => suivreImmobilite(piste, dtReel));
   else visages.forEach(({ piste }) => { piste.immo = null; });
@@ -9138,7 +9377,7 @@ if (TEST.actif) {
   window.grimaces = {
     jouer, syllabes, mort, sonAuto, fonte: () => niveauFonte, musique: () => musique && { notes: musique.notes, bips: musique.bips }, niveauParole, sonsReels: () => sonsReels, chargerSonsReels, son: () => ({ audio, busVoix, retourVoix, limiteSons, voix, retourCoupe, micro: !!micro, retour: retourVoix?.gain.value, hauteurPrete }),
     styles: () => STYLES,
-    TEST, fluidite, calibrage, journalSons, recalibrer,
+    TEST, fluidite, calibrage, journalSons, recalibrer, TEL, objets, visagesDemandes: () => visagesDemandes, arrierePlan: () => !!detecteur?.ouvrier,
     REGLAGES, vivant, ange, perroquet, radio, particules,
     sons: () => ({ audio, sortieSon, limiteSons, finale, finaleVideo, sourceMicro, busVoix, entreeBus, retour: retourVoix?.gain.value, micro: !!micro, besoins: [...besoinsMicro], voix, musique: !!musique, ambiance: vivant.ambiance?.nom ?? null, celeste: !!ange.musique, perroquet: !!perroquet.source, chaine: chaineVoix.length }),
     style(nom) { const st = STYLES.find((x) => x.nom.includes(nom)); appliquerStyle(st); actualiserBoutons(); return st.nom; },
@@ -9152,6 +9391,35 @@ if (TEST.actif) {
     pistes: () => pistes,
   };
 }
+
+// ---------- Infos : chiffres à relever pour juger la fluidité ----------
+const panneauInfos = document.getElementById("infos"), texteInfos = document.getElementById("infos-texte"), boutonTel = document.getElementById("infos-tel");
+function majInfos() {
+  if (panneauInfos.hidden) return;
+  const f = fluidite, decoupage = besoinSegmentation();
+  texteInfos.textContent = [
+    `Version : ${NUMERO}`,
+    `Images par seconde : ${f.ips ? f.ips.toFixed(1) : "…"}`,
+    `Caméra : ${video.videoWidth || "?"} × ${video.videoHeight || "?"}${f.camera ? `, ${Math.round(f.camera)} im/s` : ""}`,
+    `Image de travail : ${ecran.width} × ${ecran.height}`,
+    `Mode téléphone : ${TEL ? "oui" : "non"} (${FORCE_TEL ? "forcé" : "automatique"})`,
+    `Mode léger : ${f.niveau ? `oui (niveau ${f.niveau})` : "non"}`,
+    `Détection du visage : ${detecteur ? delegue : "en chargement"}${f.detMs ? `, ${Math.round(f.detMs)} ms` : ""}${detecteur?.ouvrier ? ", en arrière-plan" : f.pas > 1 ? ", 1 image sur 2" : ""}`,
+    `Recherches du visage par seconde : ${f.detections ? Math.round(f.detections) : "…"}`,
+    `Visages cherchés : ${visagesDemandes} (suivis : ${pistes.length})`,
+    `Découpage du fond : ${decoupage.length ? (modeleDecoupage(decoupage) === "leger" ? "léger" : "complet") : "arrêté"}`,
+  ].join("\n");
+}
+setInterval(majInfos, 500);
+boutonTel.textContent = `Mode téléphone : ${FORCE_TEL === "oui" ? "forcé OUI" : FORCE_TEL === "non" ? "forcé NON" : "automatique"} ▸ changer`;
+boutonTel.onclick = () => {
+  const suivant = FORCE_TEL === "oui" ? "non" : FORCE_TEL === "non" ? null : "oui";
+  try { if (suivant) localStorage.setItem("grimaces-tel", suivant); else localStorage.removeItem("grimaces-tel"); }
+  catch { bandeauTemporaire("Ce navigateur ne permet pas de garder ce réglage."); return; }
+  location.reload();
+};
+document.getElementById("infos-btn").onclick = () => { panneauInfos.hidden = !panneauInfos.hidden; majInfos(); };
+document.getElementById("infos-fermer").onclick = () => { panneauInfos.hidden = true; };
 
 // ---------- Photo ----------
 function telecharger(blob, extension) {
@@ -9324,6 +9592,7 @@ async function demarrer() {
   afficher("⏳ Chargement de la détection du visage…");
   try {
     await chargerDetecteur();
+    if (!TEL) {                                                    // PC : tout est préparé d'avance
     Object.keys(window.DECORS_PHOTOS).forEach(imageDecor);         // prêts d'avance : décors et tête géante immédiats
     // La séparation peau / cheveux met plusieurs secondes à son premier passage : on le fait ici, derrière le message,
     // pour que ni la sorcière ni la première transformation ne figent l'image (15 s au plus si la connexion traîne).
@@ -9332,6 +9601,7 @@ async function demarrer() {
       try { segm.modeles.multi?.segmentForVideo(toile(256, Math.round(256 * video.videoHeight / video.videoWidth))[0], performance.now(), () => {}); } catch {}
     }), new Promise((ok) => setTimeout(ok, 15000))]);
     peinture("sorciere");                                           // sa peau peinte aussi, une fois pour toutes
+    }
     recalibrer();                                                   // le visage au repos se mesure après ce travail
     message.hidden = true;
   } catch (e) {
