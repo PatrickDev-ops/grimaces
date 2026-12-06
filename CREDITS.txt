@@ -312,6 +312,16 @@ images/cheveux_blonds.png — Longs cheveux blonds (seuls les cheveux sont gard�
   Auteur  : Matt Bango
   Licence : CC0
 
+Voix de synthèse des expressions du décor mer et du décor montagne (fabriquées avec Piper, hors ligne, puis intégrées) :
+  Voix « siwis » (français de France), modèle fr_FR-siwis-medium du projet Piper (rhasspy/piper-voices)
+  Licence : CC BY 4.0 (réutilisation libre, avec mention) — jeu de données SIWIS, Université d'Édimbourg
+  Données : https://datashare.is.ed.ac.uk/handle/10283/2353
+  Modèle : https://huggingface.co/rhasspy/piper-voices/tree/main/fr/fr_FR/siwis/medium
+  (modèle affiné à partir de la voix « Hi-Fi TTS 92 », Cori Samuel, licence CC BY 4.0)
+  Phrases : « Peuchère ! », « Oh fan de chichourle ! », « Ça m'en bouche un coin ! », « Té ! »,
+  « Oh ben… », « Y a pas le feu au lac ! », « Huitante ! », « Ça joue ! »
+  Les cigales du décor mer sont fabriquées par l'application (aucun fichier).
+
 Fabriqués par l'application (aucun fichier) : déchirure et chair de la moitié mort-vivant, faux cils,
 maquillage, paillettes, cœurs, bulle de chewing-gum, gerbe d'étoiles, langues fourchues,
 voix de princesse et voix moitié mort-vivant.
