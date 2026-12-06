@@ -919,7 +919,7 @@ const GROSSIR_YEUX = 1.9;
 const GROSSIR_NEZ = 1.75;
 const NB_VISAGES = 3;
 // ---------- Téléphone ou tablette : réglages plus légers (sur PC, rien ne change) ----------
-const NUMERO = "2.6";                       // version affichée dans « Infos » ; à changer aussi dans index.html
+const NUMERO = "2.7";                       // version affichée dans « Infos » ; à changer aussi dans index.html
 const lireReglage = (cle) => { try { return localStorage.getItem(cle); } catch { return null; } };
 const FORCE_TEL = lireReglage("grimaces-tel");                      // "oui", "non" ou rien (automatique)
 const AUTO_TEL = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
@@ -929,7 +929,7 @@ const TEL = FORCE_TEL === "oui" || (FORCE_TEL !== "non" && AUTO_TEL);
 // visages cherchés : un seul sur téléphone (chercher les absents coûte cher), trois pour l'échange de visages
 const nbVisages = () => TEL && !choix.echange ? 1 : NB_VISAGES;
 // part des particules et des bestioles gardées (1 = tout)
-const densite = () => !TEL ? 1 : fluidite.niveau ? 0.45 : 0.7;
+const densite = () => !TEL ? 1 : fluidite.niveau > 2 ? 0.25 : fluidite.niveau ? 0.45 : 0.7;
 const rienChoisi = () => Object.values(choix).every((v) => !v || (Array.isArray(v) && !v.length));
 // Contour du visage (pour que l'ombre des cheveux ne tombe que sur la peau).
 const OVALE = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
@@ -2734,7 +2734,7 @@ function activerSon() {
   const C = window.AudioContext || window.webkitAudioContext;
   if (!C) return;
   if (!audio) {
-    audio = TEL ? new C({ latencyHint: "interactive" }) : new C();   // téléphone : le plus court délai possible (fréquence = celle du matériel)
+    audio = TEL ? new C({ latencyHint: "playback" }) : new C();   // téléphone : gros tampons (plus de craquements) ; la voix directe n'est plus prioritaire
     const limite = limiteSons = audio.createDynamicsCompressor();
     finale = creerFinale(); finaleVideo = creerFinale();             // haut-parleurs ; vidéo enregistrée
     finale.sortie.connect(audio.destination);
@@ -2901,6 +2901,7 @@ function jouer(nom) {
 //  MA VOIX DÉFORMÉE (micro)
 // =====================================================================
 // Dès qu'une voix est choisie, elle s'entend en direct (retour), avec limiteur et coupure si ça siffle.
+let retourDirect = !TEL;                                           // téléphone : pas d'écoute de soi en direct, sauf si on le demande (la voix part quand même dans la vidéo)
 let retourCoupe = false, volumeRetour = REGLAGES.voix.volume, guetteur = null;
 let micro = null, sourceMicro = null, busVoix = null, retourVoix = null, entreeBus = null;
 let chaineVoix = [], hauteurPrete = false, ouvertureMicro = null;
@@ -3211,7 +3212,7 @@ function reglerRetour() {
   // certaines voix sortent plus fort ; sous la radio de l'espace, c'est elle qui fixe le niveau
   const o = voix && radioVoulue() && !ANIMALE(voix) ? REGLAGES.voix_radio : REGLAGES["voix_" + voix];
   busVoix.gain.value = 0.85 * (o?.force_video ?? 1);
-  retourVoix.gain.value = (voix || radioVoulue() || decorVoix()) && besoinsMicro.has("retour") && !retourCoupe && !muet ? volumeRetour * (voix ? o?.force ?? 1 : 1) : 0;
+  retourVoix.gain.value = (voix || radioVoulue() || decorVoix()) && retourDirect && besoinsMicro.has("retour") && !retourCoupe && !muet ? volumeRetour * (voix ? o?.force ?? 1 : 1) : 0;
 }
 
 // Retard (ms) que prennent les traitements de la voix choisie, mesuré sur téléphone (voir « Infos »).
@@ -4244,6 +4245,14 @@ async function testerVoix() {
   const couper = bouton(reglages, "", () => retourCoupe, () => { retourCoupe = !retourCoupe; coupeLarsen = false; reglerRetour(); });
   couper.id = "couper-retour";
   rafraichir.push(() => { couper.textContent = retourCoupe ? "🔊 Remettre le retour voix" : "🔇 Couper le retour voix"; couper.disabled = !voix && !radioVoulue() && !decorVoix(); });
+  if (TEL) {
+    const direct = bouton(reglages, "", () => retourDirect, () => {
+      retourDirect = !retourDirect; retourCoupe = false; coupeLarsen = false; sifflement = 0; niveaux = []; retourDepuis = 0; reglerRetour();
+      bandeauTemporaire(retourDirect ? "🎧 Écoute en direct : mets des écouteurs (à fil de préférence), sinon ça siffle." : "🎧 Écoute en direct arrêtée : la voix part seulement dans la vidéo.");
+    });
+    direct.id = "ecoute-direct";
+    rafraichir.push(() => { direct.textContent = retourDirect ? "🎧 Arrêter de m'écouter en direct" : "🎧 M'écouter en direct (écouteurs à fil conseillés)"; });
+  }
   const etiquette = document.createElement("label");
   etiquette.textContent = "🔉 Volume du retour ";
   const curseur = document.createElement("input");
@@ -5522,8 +5531,29 @@ function lancerSegmentation(types, masques, forcer) {
   segm.pose = poseVisages(); segm.sautees = 0;
 }
 
+// Téléphone, silhouette ET couleurs (transformations) : le petit modèle donne la silhouette souvent (jusqu'à 10 fois par seconde),
+// le grand modèle, lourd, ne sert qu'à la peau et aux cheveux, environ 2 fois par seconde. Entre deux calculs, chaque
+// masque est recalé sur la tête (comme avant). Un seul modèle tourne par image.
+function segmenterDeux() {
+  const S = segm.partS ??= { m: {}, pose: null, dernier: 0 }, M = segm.partM ??= { m: {}, pose: null, dernier: 0 };
+  segm.masques = segm.masques ?? {};
+  const maintenant = performance.now(), pose = poseVisages();
+  const ecartS = S.m.personne ? deplacement(S.pose, pose, true) : null, ecartM = M.m.peau ? deplacement(M.pose, pose, true) : null;
+  const n = fluidite.niveau;                                         // plus la machine peine, plus les découpages sont espacés
+  // et jamais plus de ~30 % du temps passé dans un modèle (processeur lent : le grand modèle devient très rare)
+  const dueS = !S.m.personne || !ecartS || maintenant - S.dernier >= Math.max(100 + 40 * n, 3 * (S.ms || 0));
+  const dueM = !M.m.peau || maintenant - M.dernier >= Math.max(500 + 250 * n, 4 * (M.ms || 0));
+  const chrono = (P, types) => { const t = performance.now(); P.dernier = t; lancerSegmentation(types, P.m); P.pose = pose; const d = performance.now() - t; if (d > 4) P.ms = P.ms ? P.ms * 0.6 + d * 0.4 : d; };
+  if (dueS) chrono(S, ["simple"]);
+  else if (dueM) chrono(M, ["multi"]);
+  const vuS = dueS ? S.m : recaler(S.m, ecartS), vuM = !dueS && dueM ? M.m : recaler(M.m, ecartM ?? { x: 0, y: 0 });
+  segm.affiche = { ...vuS, ...vuM };
+}
+
 function segmenter(types) {
-  if (!types.length) { segm.masques = null; return; }
+  if (!types.length) { segm.masques = null; segm.partS = segm.partM = null; return; }
+  if (TEL && types.includes("simple") && types.includes("multi")) { segmenterDeux(); return; }
+  segm.partS = segm.partM = null;
   const masques = segm.masques ??= {};
   if (!types.includes("simple")) delete masques.personne;
   if (!types.includes("multi")) { delete masques.peau; delete masques.cheveux; }
@@ -9432,7 +9462,7 @@ function sursaut(visages, t) {
 // =====================================================================
 // niveau 0 = normal ; 1 = mode léger ; 2 = très léger. En mode léger : image réduite,
 // visage cherché et fond séparé une image sur deux.
-const COTES = TEL ? [640, 540, 440] : [1280, 848, 640];
+const COTES = TEL ? [640, 540, 440, 360] : [1280, 848, 640];     // téléphone : un 4e cran, encore plus léger, sous 12 images/s
 const fluidite = { niveau: 0, detMs: 0, detLente: false, camera: 0, pas: 1, images: 0, depuis: 0, avant: 0, ips: 0, lent: 0, bonnes: 0, retour: 0, sorti: -1e9, mesures: 0 };
 function surveillerFluidite(maintenant) {
   const f = fluidite;
@@ -9714,6 +9744,7 @@ function testerHautParleur() {
 }
 function etatRetour() {
   if (!voix && !radioVoulue()) return "pas de voix choisie";
+  if (!retourDirect) return "pas d'écoute en direct (voix dans la vidéo)";
   if (muet) return "coupé (bouton Muet)";
   if (retourCoupe) return coupeLarsen ? "COUPÉ par l'anti-larsen (sifflement)" : "coupé par toi";
   if (!micro) return "en attente du micro";
@@ -9728,6 +9759,7 @@ function infosSon() {
     `Niveau du micro   : ${barre12(oreilleParole, 6)}`,
     `Niveau de la voix : ${barre12(oreilleSortie, 6)}`,
     `Retour de la voix : ${etatRetour()}`,
+    ...(TEL ? [`Retour voix en direct : ${retourDirect ? "oui" : "non (voix dans la vidéo)"}`] : []),
     `Voix active : ${voix ?? "normale"}`,
     audio ? `Retard de la voix : environ ${Math.round(retardSonMs())} ms (sortie ${ms((audio.baseLatency || 0) + (audio.outputLatency || 0))} + traitement ${micro ? Math.round(retardChaineMs()) : 0} ms)` : "Retard de la voix : …",
   ];
@@ -9753,7 +9785,7 @@ function majInfos() {
 }
 setInterval(majInfos, 250);
 document.getElementById("infos-bip").onclick = testerHautParleur;
-document.getElementById("infos-retour").onclick = () => { retourCoupe = false; coupeLarsen = false; sifflement = 0; niveaux = []; retourDepuis = 0; reglerRetour(); actualiserBoutons(); };
+document.getElementById("infos-retour").onclick = () => { retourDirect = true; retourCoupe = false; coupeLarsen = false; sifflement = 0; niveaux = []; retourDepuis = 0; reglerRetour(); actualiserBoutons(); };
 const boutonMicro = document.getElementById("infos-micro");
 boutonMicro.hidden = !TEL;
 boutonMicro.onclick = () => {
