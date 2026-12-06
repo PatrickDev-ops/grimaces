@@ -905,7 +905,7 @@ const GROSSIR_YEUX = 1.9;
 const GROSSIR_NEZ = 1.75;
 const NB_VISAGES = 3;
 // ---------- Téléphone ou tablette : réglages plus légers (sur PC, rien ne change) ----------
-const NUMERO = "2.0";                       // version affichée dans « Infos » ; à changer aussi dans index.html
+const NUMERO = "2.1";                       // version affichée dans « Infos » ; à changer aussi dans index.html
 const lireReglage = (cle) => { try { return localStorage.getItem(cle); } catch { return null; } };
 const FORCE_TEL = lireReglage("grimaces-tel");                      // "oui", "non" ou rien (automatique)
 const AUTO_TEL = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
@@ -1207,14 +1207,14 @@ onmessage = async ({ data: m }) => {
     if (m.type === "creer") {
       const lib = await import(m.version + "/vision_bundle.mjs");
       const vision = await lib.FilesetResolver.forVisionTasks(m.version + "/wasm");
-      detecteur = await lib.FaceLandmarker.createFromOptions(vision, { baseOptions: { modelAssetPath: m.modele, delegate: m.delegue }, runningMode: "VIDEO", numFaces: m.visages });
+      detecteur = await lib.FaceLandmarker.createFromOptions(vision, { baseOptions: { modelAssetPath: m.modele, delegate: m.delegue }, runningMode: "IMAGE", numFaces: m.visages });
       postMessage({ type: "pret" });
     } else if (m.type === "visages") {
       await detecteur.setOptions({ numFaces: m.visages });
       postMessage({ type: "regle" });
     } else {
       const debut = performance.now();
-      const trouves = detecteur.detectForVideo(m.image, m.temps).faceLandmarks;
+      const trouves = detecteur.detect(m.image).faceLandmarks;
       m.image.close();
       postMessage({ type: "points", trouves, duree: performance.now() - debut });
     }
@@ -1226,7 +1226,7 @@ onmessage = async ({ data: m }) => {
 function creerOuvrier(choixDelegue) {
   return new Promise((reussi, rate) => {
     const w = new Worker(URL.createObjectURL(new Blob([CODE_OUVRIER], { type: "text/javascript" })));
-    const d = { ouvrier: true, w, occupe: false, resultat: null };
+    const d = { ouvrier: true, w, occupe: false, resultat: null, enVol: 0, file: [] };
     let pret = false;
     const echec = (raison) => {
       clearTimeout(delai);
@@ -1243,31 +1243,46 @@ function creerOuvrier(choixDelegue) {
     w.onmessage = ({ data: m }) => {
       if (m.type === "echec") return echec(m.raison);
       if (m.type === "pret") { pret = true; clearTimeout(delai); return reussi(d); }
-      d.occupe = false;
-      if (m.type === "points") { d.resultat = m.trouves; fluidite.detMs = fluidite.detMs ? fluidite.detMs * 0.9 + m.duree * 0.1 : m.duree; }
+      if (m.type === "regle") d.occupe = false;
+      if (m.type === "points") {
+        d.enVol--;
+        const cadre = d.file.shift();                                 // l'image dont viennent ces points
+        if (d.resultat?.cadre) d.resultat.cadre.image.close();
+        d.resultat = { trouves: m.trouves, cadre };
+        fluidite.detMs = fluidite.detMs ? fluidite.detMs * 0.9 + m.duree * 0.1 : m.duree; }
     };
     delegue = choixDelegue;
     visagesDemandes = nbVisages();
     w.postMessage({ type: "creer", version: VERSION, modele: new URL(MODELE, location.href).href, delegue: choixDelegue, visages: visagesDemandes });
   });
 }
-// Envoie la dernière image caméra dès que l'arrière-plan est libre ; rend les points quand ils sont arrivés.
+// Envoie la dernière image caméra dès que l'arrière-plan est libre (deux images au plus en route) ; rend les points
+// quand ils sont arrivés, avec l'image dont ils viennent (cadrePret) : c'est elle qu'on affiche avec les effets.
+let cadrePret = null, cadreAffiche = null;
 function detecterAilleurs(d) {
-  const trouves = d.resultat;
+  const r = d.resultat;
   d.resultat = null;
-  if (!d.occupe && video.currentTime !== dernierTemps) {
-    d.occupe = true;
+  cadrePret = r?.cadre ?? null;
+  if (!d.occupe && d.enVol < 2 && video.currentTime !== dernierTemps) {
     if (nbVisages() !== visagesDemandes) {
-      visagesDemandes = nbVisages();
-      d.w.postMessage({ type: "visages", visages: visagesDemandes });
+      if (!d.enVol) {
+        d.occupe = true;
+        visagesDemandes = nbVisages();
+        d.w.postMessage({ type: "visages", visages: visagesDemandes });
+      }
     } else {
       dernierTemps = video.currentTime;
-      createImageBitmap(video).then((image) => d.w.postMessage({ type: "image", image, temps: performance.now() }, [image]))
-        .catch(() => { d.occupe = false; });
+      d.enVol++;
+      const t = performance.now();
+      // deux copies de la même image : l'une part vers l'arrière-plan, l'autre reste ici pour l'affichage
+      Promise.all([createImageBitmap(video), createImageBitmap(video)]).then(([image, copie]) => {
+        d.file.push({ image: copie, t });
+        d.w.postMessage({ type: "image", image, temps: t }, [image]);
+      }).catch(() => { d.enVol--; });
     }
   }
-  detectionSautee = !trouves;
-  return trouves;
+  detectionSautee = !r && rienChoisi();                              // avec des effets, pas de prolongement : points et image restent assortis
+  return r?.trouves ?? null;
 }
 
 async function chargerDetecteur() {
@@ -1359,7 +1374,7 @@ function messageCamera(e) {
 }
 
 // ---------- Lissage : moyenne glissante, plus réactive quand la tête bouge vite ----------
-function lisser(visages) {
+function lisser(visages, tCadre) {
   const l = ecran.width, h = ecran.height;
   const maintenant = performance.now();
   const libres = new Set(pistes);
@@ -1375,8 +1390,8 @@ function lisser(visages) {
     }
     if (!piste) return { points: brut, brut: structuredClone(brut), lumiere: null, nettete: null, vu: maintenant, graine: Math.random() * 5 };
     libres.delete(piste);
-    if (TEL) piste.elan = elanDe(piste.brut, brut, largeur);
-    for (const i of POINTS) {
+    if (TEL) { piste.elan = elanDe(piste.brut, brut, largeur); filtrer(piste, brut, largeur, tCadre ?? maintenant); }
+    else for (const i of POINTS) {
       const a = piste.points[i], b = brut[i];
       const vitesse = Math.hypot(b.x - a.x, b.y - a.y) / largeur;
       const k = Math.min(1, 0.35 + vitesse * 8);
@@ -1391,6 +1406,30 @@ function lisser(visages) {
   // Un visage perdu un très court instant reste affiché pour éviter le clignotement.
   for (const p of libres) if (maintenant - p.vu < 150 && suite.length < NB_VISAGES) suite.push(p);
   pistes = suite;
+}
+
+// Téléphone : lissage adaptatif (principe du filtre « One Euro »). Presque pas de lissage quand la tête bouge vite
+// (aucun retard), du lissage quand elle est presque immobile (pas de tremblement). La vitesse est celle du visage
+// entier, en largeurs de visage par seconde, pour que tous les points soient lissés pareil.
+const REPERES_VITESSE = [1, 10, 33, 61, 133, 152, 234, 263, 291, 362, 454];      // quelques points suffisent pour estimer la vitesse
+const LISSAGE = { base: 2, vitesse: 25, derivee: 4 };               // fréquence de coupure : base + vitesse × v (Hz)
+function filtrer(piste, brut, largeur, t) {
+  const avant = piste.brut;
+  const dt = Math.min(0.2, Math.max(0.004, (t - (piste.tFiltre ?? t - 33)) / 1000));
+  piste.tFiltre = t;
+  const alpha = (fc) => 1 / (1 + 1 / (2 * Math.PI * fc) / dt);
+  let somme = 0;
+  if (avant) for (const i of REPERES_VITESSE) somme += Math.hypot(brut[i].x - avant[i].x, brut[i].y - avant[i].y);
+  const v = somme / REPERES_VITESSE.length / largeur / dt;
+  const ad = alpha(LISSAGE.derivee);
+  piste.vitesse = (piste.vitesse ?? v) + (v - (piste.vitesse ?? v)) * ad;
+  const k = alpha(LISSAGE.base + LISSAGE.vitesse * piste.vitesse);
+  for (const i of POINTS) {
+    const a = piste.points[i], b = brut[i];
+    a.x += (b.x - a.x) * k;
+    a.y += (b.y - a.y) * k;
+    a.z += (b.z - a.z) * k;
+  }
 }
 
 // Téléphone : les images sans nouveaux points prolongent le mouvement en cours (la détection suivante
@@ -9217,7 +9256,7 @@ function redimensionner(l, h) {
   if (Math.abs(kx - ky) > 0.02) pistes = [];
   for (const piste of pistes) {
     for (const i of POINTS) { const q = piste.points[i]; q.x *= kx; q.y *= ky; q.z *= kx; }
-    piste.feu = []; piste.pendules = null; piste.traines = null; piste.brut = null;
+    piste.feu = []; piste.pendules = null; piste.traines = null; piste.brut = null; piste.tFiltre = null; piste.vitesse = null;
   }
   ecran.width = l;
   ecran.height = h;
@@ -9237,15 +9276,25 @@ function dessiner(temps) {
   if (ecran.width !== l || ecran.height !== h) redimensionner(l, h);
 
   const nouveaux = detecter();
-  if (nouveaux) { ecartImages = sansPoints + 1; sansPoints = 0; detectionsFaites++; lisser(nouveaux); }
+  if (nouveaux) { ecartImages = sansPoints + 1; sansPoints = 0; detectionsFaites++; lisser(nouveaux, cadrePret?.t); }
   else if (TEL && detectionSautee) { sansPoints++; prolonger(); }
 
+  // Téléphone avec effets : on affiche l'image que la détection a vue (et non la plus récente), pour que les
+  // effets collent au visage. Sans effet (« Aucun ») : image directe, la plus récente.
+  if (detecteur?.ouvrier && !rienChoisi()) {
+    if (cadrePret) { cadreAffiche?.image.close(); cadreAffiche = cadrePret; }
+  } else {
+    cadrePret?.image.close();
+    if (cadreAffiche) { cadreAffiche.image.close(); cadreAffiche = null; }
+  }
+  cadrePret = null;
+  const source = cadreAffiche?.image ?? video;
   // Image caméra en miroir.
   const miroirCamera = () => {
     ctx.save();
     ctx.translate(l, 0);
     ctx.scale(-1, 1);
-    ctx.drawImage(video, 0, 0, l, h);
+    ctx.drawImage(source, 0, 0, l, h);
     ctx.restore();
   };
   miroirCamera();
