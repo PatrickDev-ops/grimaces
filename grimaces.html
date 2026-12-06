@@ -79,7 +79,7 @@
   /* ---------- Crédits ---------- */
   #coin { position: fixed; left: 8px; top: calc(8px + env(safe-area-inset-top)); z-index: 3; display: flex; gap: 6px; }
   #coin button { min-height: 40px; padding: 0 11px; font-size: 14px; border-radius: 999px; opacity: .8; }
-  #infos { position: fixed; left: 8px; top: calc(56px + env(safe-area-inset-top)); z-index: 6; width: min(94vw, 330px); display: flex; flex-direction: column; gap: 8px;
+  #infos { max-height: calc(100vh - 72px); overflow-y: auto; position: fixed; left: 8px; top: calc(56px + env(safe-area-inset-top)); z-index: 6; width: min(94vw, 330px); display: flex; flex-direction: column; gap: 8px;
     background: rgba(14,14,18,.92); border: 2px solid rgba(255,255,255,.25); border-radius: 14px; padding: 12px; font-size: 15px; line-height: 1.55; }
   #infos[hidden] { display: none; }
   #infos-texte { white-space: pre-line; font-variant-numeric: tabular-nums; }
@@ -127,6 +127,10 @@
 <div id="infos" hidden>
   <div id="infos-texte"></div>
   <button id="infos-tel"></button>
+  <button id="infos-bip">🔈 Tester le haut-parleur</button>
+  <button id="infos-retour">🔊 Remettre le retour voix</button>
+  <button id="infos-micro"></button>
+  <button id="infos-delegue">🔁 Refaire le test GPU / processeur</button>
   <button id="infos-fermer">✖ Fermer</button>
 </div>
 <div id="credits" hidden role="dialog" aria-label="Crédits">
@@ -905,7 +909,7 @@ const GROSSIR_YEUX = 1.9;
 const GROSSIR_NEZ = 1.75;
 const NB_VISAGES = 3;
 // ---------- Téléphone ou tablette : réglages plus légers (sur PC, rien ne change) ----------
-const NUMERO = "2.2";                       // version affichée dans « Infos » ; à changer aussi dans index.html
+const NUMERO = "2.3";                       // version affichée dans « Infos » ; à changer aussi dans index.html
 const lireReglage = (cle) => { try { return localStorage.getItem(cle); } catch { return null; } };
 const FORCE_TEL = lireReglage("grimaces-tel");                      // "oui", "non" ou rien (automatique)
 const AUTO_TEL = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
@@ -1201,28 +1205,59 @@ async function creerDetecteur(choix) {
 
 // ---------- Téléphone : détection en arrière-plan, pour que l'image ne s'arrête pas pendant qu'on cherche le visage ----------
 const CODE_OUVRIER = `
-let detecteur = null;
+const dets = {}, essais = {};
+let choisi = null;
+const mediane = (a) => a.slice(1).sort((x, y) => x - y)[Math.floor((a.length - 1) / 2)];   // la première mesure (démarrage) est écartée
 onmessage = async ({ data: m }) => {
   try {
     if (m.type === "creer") {
       const lib = await import(m.version + "/vision_bundle.mjs");
       const vision = await lib.FilesetResolver.forVisionTasks(m.version + "/wasm");
-      detecteur = await lib.FaceLandmarker.createFromOptions(vision, { baseOptions: { modelAssetPath: m.modele, delegate: m.delegue }, runningMode: "IMAGE", numFaces: m.visages });
-      postMessage({ type: "pret" });
+      const pannes = [];
+      for (const nom of m.delegues) {
+        try { dets[nom] = await lib.FaceLandmarker.createFromOptions(vision, { baseOptions: { modelAssetPath: m.modele, delegate: nom }, runningMode: "IMAGE", numFaces: m.visages }); }
+        catch (e) { pannes.push(nom + " : " + e); }
+      }
+      const noms = Object.keys(dets);
+      if (!noms.length) throw new Error(pannes.join(" ; "));
+      if (noms.length === 1) choisi = noms[0];
+      postMessage({ type: "pret", delegues: noms, choisi, pannes });
     } else if (m.type === "visages") {
-      await detecteur.setOptions({ numFaces: m.visages });
+      for (const nom in dets) await dets[nom].setOptions({ numFaces: m.visages });
       postMessage({ type: "regle" });
     } else {
-      const debut = performance.now();
-      const trouves = detecteur.detect(m.image).faceLandmarks;
+      let trouves, duree;
+      if (choisi) {
+        const debut = performance.now();
+        trouves = dets[choisi].detect(m.image).faceLandmarks;
+        duree = performance.now() - debut;
+      } else {                                                          // essai : chaque délégué passe sur les mêmes images
+        const noms = Object.keys(dets);
+        for (const nom of noms) {
+          const debut = performance.now();
+          const r = dets[nom].detect(m.image).faceLandmarks;
+          (essais[nom] ??= []).push(performance.now() - debut);
+          trouves ??= r;
+        }
+        duree = Math.min(...noms.map((n) => essais[n][essais[n].length - 1]));
+        if (essais[noms[0]].length >= 6) {
+          const temps = Object.fromEntries(noms.map((n) => [n, mediane(essais[n])]));
+          choisi = noms.reduce((a, b) => (temps[b] < temps[a] ? b : a));
+          for (const nom of noms) if (nom !== choisi) { dets[nom].close?.(); delete dets[nom]; }
+          postMessage({ type: "choix", temps, choisi });
+        }
+      }
       m.image.close();
-      postMessage({ type: "points", trouves, duree: performance.now() - debut });
+      postMessage({ type: "points", trouves, duree });
     }
   } catch (e) {
     m.image?.close();
     postMessage({ type: "echec", raison: String(e) });
   }
 };`;
+// Résultat du test GPU / processeur (affiché dans Infos) ; le choix est mémorisé pour les fois suivantes.
+const diagDelegue = { gpu: null, cpu: null, choisi: null, memorise: lireReglage("grimaces-delegue"), pannes: [] };
+let largeurDetection = 0;                                           // 0 = image entière ; sinon largeur de l'image envoyée à la détection
 function creerOuvrier(choixDelegue) {
   return new Promise((reussi, rate) => {
     const w = new Worker(URL.createObjectURL(new Blob([CODE_OUVRIER], { type: "text/javascript" })));
@@ -1242,18 +1277,30 @@ function creerOuvrier(choixDelegue) {
     w.onerror = (e) => echec(e.message || "erreur");
     w.onmessage = ({ data: m }) => {
       if (m.type === "echec") return echec(m.raison);
-      if (m.type === "pret") { pret = true; clearTimeout(delai); return reussi(d); }
+      if (m.type === "pret") { pret = true; clearTimeout(delai); diagDelegue.pannes = m.pannes; if (m.choisi) { diagDelegue.choisi = m.choisi; delegue = m.choisi; } return reussi(d); }
+      if (m.type === "choix") {
+        diagDelegue.gpu = m.temps.GPU ?? null; diagDelegue.cpu = m.temps.CPU ?? null; diagDelegue.choisi = delegue = m.choisi;
+        try { localStorage.setItem("grimaces-delegue", m.choisi); diagDelegue.memorise = m.choisi; } catch {}
+        return;
+      }
       if (m.type === "regle") d.occupe = false;
       if (m.type === "points") {
         d.enVol--;
+        // image envoyée plus petite si la recherche du visage dépasse 50 ms (et agrandie dès qu'elle redevient rapide)
+        if (diagDelegue.choisi) {
+          const pleine = video.videoWidth || 640, actuelle = largeurDetection || pleine;
+          if (m.duree > 50 && actuelle > 256) largeurDetection = Math.max(256, Math.round(actuelle * 0.8));
+          else if (m.duree < 25 && largeurDetection) largeurDetection = largeurDetection * 1.25 >= pleine ? 0 : Math.round(largeurDetection * 1.25);
+        }
         const cadre = d.file.shift();                                 // l'image dont viennent ces points
         if (d.resultat?.cadre) d.resultat.cadre.image.close();
         d.resultat = { trouves: m.trouves, cadre };
         fluidite.detMs = fluidite.detMs ? fluidite.detMs * 0.9 + m.duree * 0.1 : m.duree; }
     };
-    delegue = choixDelegue;
     visagesDemandes = nbVisages();
-    w.postMessage({ type: "creer", version: VERSION, modele: new URL(MODELE, location.href).href, delegue: choixDelegue, visages: visagesDemandes });
+    const memo = diagDelegue.memorise === "GPU" || diagDelegue.memorise === "CPU" ? [diagDelegue.memorise] : ["GPU", "CPU"];
+    delegue = memo[0];
+    w.postMessage({ type: "creer", version: VERSION, modele: new URL(MODELE, location.href).href, delegues: memo, visages: visagesDemandes });
   });
 }
 // Envoie la dernière image caméra dès que l'arrière-plan est libre (deux images au plus en route) ; rend les points
@@ -1275,7 +1322,8 @@ function detecterAilleurs(d) {
       d.enVol++;
       const t = performance.now();
       // deux copies de la même image : l'une part vers l'arrière-plan, l'autre reste ici pour l'affichage
-      Promise.all([createImageBitmap(video), createImageBitmap(video)]).then(([image, copie]) => {
+      const reduite = largeurDetection && largeurDetection < video.videoWidth ? { resizeWidth: largeurDetection, resizeQuality: "low" } : undefined;
+      Promise.all([reduite ? createImageBitmap(video, reduite) : createImageBitmap(video), createImageBitmap(video)]).then(([image, copie]) => {
         d.file.push({ image: copie, t });
         d.w.postMessage({ type: "image", image, temps: t }, [image]);
       }).catch(() => { d.enVol--; });
@@ -3137,6 +3185,9 @@ function preparerBus() {
   }
   busVoix.connect(limiteur);
   limiteur.connect(retourVoix);
+  oreilleSortie = audio.createAnalyser();                            // niveau de la voix qui part vers le haut-parleur (Infos)
+  oreilleSortie.fftSize = 1024;
+  retourVoix.connect(oreilleSortie);
   busVoix.connect(finaleVideo.entree);
   guetteur = audio.createAnalyser();                                 // écoute le micro brut pour repérer un sifflement
   guetteur.fftSize = 2048;
@@ -3160,9 +3211,11 @@ function retardSonMs() {
 }
 
 // Larsen : un son presque pur et fort qui dure, ou un son fort parfaitement constant. La parole varie sans cesse.
-let sifflement = 0, niveaux = [];
+let sifflement = 0, niveaux = [], coupeLarsen = false, retourDepuis = 0;
 function surveillerSifflement() {
-  if (!micro || !guetteur || !retourVoix?.gain.value) { sifflement = 0; niveaux = []; return; }
+  if (!micro || !guetteur || !retourVoix?.gain.value) { sifflement = 0; niveaux = []; retourDepuis = 0; return; }
+  if (!retourDepuis) retourDepuis = performance.now();
+  if (TEL && performance.now() - retourDepuis < 2500) { sifflement = 0; niveaux = []; return; }   // micro et haut-parleur sont collés : on laisse démarrer
   const spectre = new Float32Array(guetteur.frequencyBinCount), onde = new Float32Array(guetteur.fftSize);
   guetteur.getFloatFrequencyData(spectre);
   guetteur.getFloatTimeDomainData(onde);
@@ -3176,16 +3229,16 @@ function surveillerSifflement() {
   }
   let autour = 0;
   for (let i = sommet - 3; i <= sommet + 3; i++) autour += puissance[i] || 0;
-  sifflement = force > REGLAGES.voix.fort && autour / total > 0.8 ? sifflement + 1 : 0;
+  sifflement = force > REGLAGES.voix.fort * (TEL ? 1.6 : 1) && autour / total > 0.8 ? sifflement + 1 : 0;
   niveaux.push(force);
   if (niveaux.length > 25) niveaux.shift();
   const constant = niveaux.length === 25 && Math.min(...niveaux) > 0.3 && Math.max(...niveaux) / Math.min(...niveaux) < 1.1;
-  if (sifflement >= 12 || constant) {                                // environ 1,2 s de sifflement
+  if (sifflement >= (TEL ? 16 : 12) || constant) {                   // environ 1,2 s de sifflement
     sifflement = 0; niveaux = [];
-    retourCoupe = true;
+    retourCoupe = true; coupeLarsen = true;
     reglerRetour();
     actualiserBoutons();
-    bandeauTemporaire("🔇 Sifflement détecté : retour voix coupé. Mets un casque, puis « Remettre le retour voix ».");
+    bandeauTemporaire("🔇 Sifflement (larsen) détecté : retour voix coupé. Mets un casque, puis « Remettre le retour voix » (dans Infos).");
   }
 }
 setInterval(surveillerSifflement, 100);
@@ -3852,7 +3905,7 @@ function brancherVoix() {
   oreilleParole.fftSize = 1024;
   sourceMicro.connect(oreilleParole);
 }
-let oreilleParole = null;
+let oreilleParole = null, oreilleSortie = null;
 // De 0 (silence) à 1 (on parle fort).
 function niveauParole() {
   if (TEST.actif && TEST.forcer.parole !== undefined) return TEST.forcer.parole;
@@ -3874,6 +3927,16 @@ function fermerMicro() {
 
 // Ouvre le micro seulement quand quelque chose en a besoin, le rend dès que plus rien ne s'en sert.
 let microRefuse = false, prochainEssaiMicro = 0;
+// Téléphone : sans « echoCancellation », Android garde la sortie sur le haut-parleur des médias (avec elle, il passe en mode
+// appel : sortie vers l'écouteur). L'anti-larsen de l'appli remplace l'anti-écho. Le profil se change dans Infos.
+const PROFILS_MICRO = [
+  { nom: "A : aucun traitement", c: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } },
+  { nom: "B : gain automatique", c: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } },
+  { nom: "C : gain + anti-bruit", c: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } },
+  { nom: "D : anti-écho du téléphone", c: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } },
+];
+let profilMicro = Math.max(0, Math.min(PROFILS_MICRO.length - 1, Number(lireReglage("grimaces-micro") ?? 1)));
+const contraintesMicro = () => TEL ? { ...PROFILS_MICRO[profilMicro].c, channelCount: 1, latency: 0 } : { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 async function ajusterMicro() {
   if (!besoinsMicro.size) { fermerMicro(); return false; }
   if (micro?.getAudioTracks().some((t) => t.readyState !== "live")) fermerMicro();
@@ -3882,7 +3945,7 @@ async function ajusterMicro() {
   if (!audio) return false;
   ouvertureMicro ??= (async () => {
     try {
-      const flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(TEL && { channelCount: 1, latency: 0 }) }, video: false });
+      const flux = await navigator.mediaDevices.getUserMedia({ audio: contraintesMicro(), video: false });
       // resume() peut rester en attente tant qu'aucun appui n'a débloqué le son : on n'attend pas plus de 2 s,
       // le micro s'ouvre quand même et le son démarre dès le prochain appui (voir « surveillerSon »)
       await Promise.race([audio.resume(), new Promise((ok) => setTimeout(ok, 2000))]).catch(() => {});
@@ -3952,7 +4015,7 @@ function changerVoix(valeur) {
   if (voix === valeur) return;
   voix = valeur;
   if (audio) taireCri();
-  retourCoupe = false;
+  retourCoupe = false; coupeLarsen = false;
   sifflement = 0; niveaux = [];
   besoinRetour();
   brancherVoix();
@@ -3971,7 +4034,7 @@ function relancerVoix(valeur) {
   ecoute.depuis = performance.now(); ecoute.prevenu = false;
   if (micro && micro.getAudioTracks().some((t) => t.readyState !== "live")) fermerMicro();
   if (voix !== valeur) { changerVoix(valeur); return; }
-  retourCoupe = false; sifflement = 0; niveaux = [];
+  retourCoupe = false; coupeLarsen = false; sifflement = 0; niveaux = [];
   if (!valeur) { reglerRetour(); return; }
   activerSon();
   besoinRetour(); brancherVoix(); reglerRetour();
@@ -4086,7 +4149,7 @@ async function testerVoix() {
   }
   const reglages = document.createElement("div");
   reglages.className = "choix retour";
-  const couper = bouton(reglages, "", () => retourCoupe, () => { retourCoupe = !retourCoupe; reglerRetour(); });
+  const couper = bouton(reglages, "", () => retourCoupe, () => { retourCoupe = !retourCoupe; coupeLarsen = false; reglerRetour(); });
   couper.id = "couper-retour";
   rafraichir.push(() => { couper.textContent = retourCoupe ? "🔊 Remettre le retour voix" : "🔇 Couper le retour voix"; couper.disabled = !voix && !radioVoulue(); });
   const etiquette = document.createElement("label");
@@ -5126,7 +5189,7 @@ const SEGMENTEURS = {
   leger: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite",
 };
 const modeleDecoupage = (types) => TEL && !types.includes("multi") ? "leger" : "multi";
-const segm = { modeles: {}, enCours: {}, masques: null, affiche: null, pose: null, sautees: 0, duree: 0 };
+const segm = { modeles: {}, enCours: {}, masques: null, affiche: null, pose: null, sautees: 0, duree: 0, dernier: 0 };
 const entreeSeg = toile(320, 180);
 
 // « simple » : la silhouette (décors, tête géante, mouvements) ; « multi » : peau et cheveux (transformations).
@@ -5145,8 +5208,9 @@ async function chargerSegmenteur(type) {
     baseOptions: { modelAssetPath: SEGMENTEURS[type], delegate }, runningMode: "VIDEO", outputConfidenceMasks: true, outputCategoryMask: false,
   });
   try {
-    try { segm.modeles[type] = await creer("GPU"); }
-    catch (e) { console.warn("Séparation du fond sur le processeur.", e); segm.modeles[type] = await creer("CPU"); }
+    const premier = TEL && diagDelegue.choisi ? diagDelegue.choisi : "GPU";           // téléphone : celui que le test a trouvé le plus rapide
+    try { segm.modeles[type] = await creer(premier); }
+    catch (e) { console.warn("Séparation du fond : autre méthode.", e); segm.modeles[type] = await creer(premier === "GPU" ? "CPU" : "GPU"); }
   } catch (e) {
     console.warn("Séparation du fond indisponible.", e);
     bandeauTemporaire("Décor indisponible (vérifie la connexion internet).");
@@ -5360,19 +5424,23 @@ function segmenter(types) {
   // PC lent : le découpage n'est calculé qu'une image sur deux, jamais quand la tête bouge vite. L'image sautée
   // réutilise le masque, recalé sur la tête : il reste aligné, sans traînée.
   const complet = (!types.includes("simple") || masques.personne) && (!types.includes("multi") || masques.peau);
-  const ecart = complet && segm.sautees < (TEL && fluidite.niveau ? 3 : 1) && (TEL || segm.duree > 18 || fluidite.niveau) ? deplacement(segm.pose, poseVisages()) : null;
+  const maintenant = performance.now();
+  const tropTot = TEL && complet && maintenant - segm.dernier < 100;                  // téléphone : au plus 10 découpages par seconde
+  const ecart = complet && (tropTot || (segm.sautees < (TEL && fluidite.niveau ? 3 : 1) && (TEL || segm.duree > 18 || fluidite.niveau))) ? deplacement(segm.pose, poseVisages(), tropTot) : null;
   if (ecart) { segm.sautees++; segm.affiche = recaler(masques, ecart); return; }
+  segm.dernier = maintenant;
   lancerSegmentation(types, masques);
   segm.affiche = masques;
 }
 const poseVisages = () => pistes.map(({ points: p }) => ({ x: p[152].x, y: p[152].y, W: dist(p[234], p[454]) }));
 // Mouvement des têtes depuis le dernier découpage ; null s'il est trop grand pour réutiliser le masque.
-function deplacement(avant, apres) {
+function deplacement(avant, apres, large) {
   if (!avant?.length || avant.length !== apres.length) return null;
   let x = 0, y = 0;
   for (let i = 0; i < avant.length; i++) {
     const dx = apres[i].x - avant[i].x, dy = apres[i].y - avant[i].y;
-    if (Math.hypot(dx, dy) > apres[i].W * 0.035 || Math.abs(apres[i].W / avant[i].W - 1) > 0.04) return null;
+    if (!large && (Math.hypot(dx, dy) > apres[i].W * 0.035 || Math.abs(apres[i].W / avant[i].W - 1) > 0.04)) return null;
+    if (large && (Math.hypot(dx, dy) > apres[i].W * 0.3 || Math.abs(apres[i].W / avant[i].W - 1) > 0.25)) return null;   // trop loin : on recalcule quand même
     x += dx / avant.length; y += dy / avant.length;
   }
   return { x, y };
@@ -8324,7 +8392,7 @@ function suivreDecor() {
     particules.neige = null; particules.bouche = []; particules.posee.clear();
     if (nom) besoinsMicro.add("decor"); else besoinsMicro.delete("decor");
     besoinRetour();
-    retourCoupe = false;
+    retourCoupe = false; coupeLarsen = false;
     brancherVoix();
     reglerRetour();
     ajusterMicro().then((ouvert) => {
@@ -9291,6 +9359,7 @@ function actualiserBandeau(nombre) {
   if (detecteur && !calibrage.fait) lignes.push("😐 Garde un visage normal 2 secondes");
   if (detecteur && besoinSegmentation().length && !segm.modeles[modeleDecoupage(besoinSegmentation())]) lignes.push("⏳ Préparation du découpage…");
   if (choix.fou.includes("fondant") && pistes.some((x) => x.immo && !x.immo.fonte)) lignes.push("🫠 Reste à peu près tranquille 3 secondes…");
+  if (coupeLarsen && retourCoupe && voix) lignes.push("🔇 Retour voix coupé (sifflement). Remets-le dans Infos.");
   if (performance.now() < annonce.jusqua) lignes.push(annonce.texte);
   const texte = lignes.join("\n");
   if (bandeau.textContent !== texte) bandeau.textContent = texte;
@@ -9495,11 +9564,45 @@ if (TEST.actif) {
 
 // ---------- Infos : chiffres à relever pour juger la fluidité ----------
 const panneauInfos = document.getElementById("infos"), texteInfos = document.getElementById("infos-texte"), boutonTel = document.getElementById("infos-tel");
+// Niveau d'un analyseur : barre de 12 crans.
+function barre12(an, gain) {
+  if (!an) return "············";
+  const onde = new Float32Array(an.fftSize);
+  an.getFloatTimeDomainData(onde);
+  const e = Math.sqrt(onde.reduce((a, v) => a + v * v, 0) / onde.length) * gain;
+  const n = Math.round(Math.min(1, Math.sqrt(e)) * 12);
+  return "█".repeat(n) + "·".repeat(12 - n);
+}
+// Bip de 1 s par le même chemin que les voix (… → limiteur → haut-parleurs).
+function testerHautParleur() {
+  activerSon();
+  preparerBus();
+  if (!audio) { bandeauTemporaire("Le son n'est pas disponible ici."); return; }
+  audio.resume().catch(() => {});
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + 0.05;
+  o.frequency.value = 660;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.35, t + 0.03); g.gain.setValueAtTime(0.35, t + 0.93); g.gain.linearRampToValueAtTime(0, t + 1);
+  o.connect(g); g.connect(finale.directe ?? finale.entree);
+  o.start(t); o.stop(t + 1.05);
+  o.onended = () => { o.disconnect(); g.disconnect(); };
+  bandeauTemporaire(`🔈 Bip en cours (son ${audio.state === "running" ? "actif" : "SUSPENDU"})…`);
+}
+function etatRetour() {
+  if (!voix && !radioVoulue()) return "pas de voix choisie";
+  if (muet) return "coupé (bouton Muet)";
+  if (retourCoupe) return coupeLarsen ? "COUPÉ par l'anti-larsen (sifflement)" : "coupé par toi";
+  if (!micro) return "en attente du micro";
+  return "actif";
+}
 function infosSon() {
   const ms = (v) => `${Math.round(v * 1000)} ms`;
   return [
     `Son : ${!audio ? "pas encore démarré (touche un bouton)" : audio.state === "running" ? "actif" : "suspendu (touche l'écran)"}${audio ? `, ${audio.sampleRate} Hz` : ""}`,
-    `Micro : ${micro ? "ouvert" : "fermé"}${retourCoupe ? " (retour de la voix coupé)" : ""}`,
+    `Micro : ${micro ? "ouvert" : "fermé"}${TEL ? ` — profil ${PROFILS_MICRO[profilMicro].nom}` : ""}`,
+    `Réglages micro obtenus : ${micro ? Object.entries(micro.getAudioTracks()[0]?.getSettings() ?? {}).filter(([k]) => ["echoCancellation", "noiseSuppression", "autoGainControl", "channelCount", "sampleRate", "latency"].includes(k)).map(([k, v]) => `${k}=${v}`).join(", ") : "…"}`,
+    `Niveau du micro   : ${barre12(oreilleParole, 6)}`,
+    `Niveau de la voix : ${barre12(oreilleSortie, 6)}`,
+    `Retour de la voix : ${etatRetour()}`,
     `Voix active : ${voix ?? "normale"}`,
     audio ? `Retard de la voix : environ ${Math.round(retardSonMs())} ms (sortie ${ms((audio.baseLatency || 0) + (audio.outputLatency || 0))} + traitement ${micro ? Math.round(retardChaineMs()) : 0} ms)` : "Retard de la voix : …",
   ];
@@ -9517,11 +9620,26 @@ function majInfos() {
     `Mode léger : ${f.niveau ? `oui (niveau ${f.niveau})` : "non"}`,
     `Détection du visage : ${detecteur ? delegue : "en chargement"}${f.detMs ? `, ${Math.round(f.detMs)} ms` : ""}${detecteur?.ouvrier ? ", en arrière-plan" : f.pas > 1 ? ", 1 image sur 2" : ""}`,
     `Recherches du visage par seconde : ${f.detections ? Math.round(f.detections) : "…"}`,
+    `Test GPU / processeur : ${diagDelegue.gpu ? Math.round(diagDelegue.gpu) + " ms" : "—"} / ${diagDelegue.cpu ? Math.round(diagDelegue.cpu) + " ms" : "—"}, choix : ${diagDelegue.choisi ?? "en cours"}${diagDelegue.memorise ? " (mémorisé)" : ""}${diagDelegue.pannes.length ? " ; panne : " + diagDelegue.pannes.join(" ; ") : ""}`,
+    `Image envoyée à la détection : ${largeurDetection ? largeurDetection + " px de large" : "entière"}`,
     `Visages cherchés : ${visagesDemandes} (suivis : ${pistes.length})`,
     `Découpage du fond : ${decoupage.length ? (modeleDecoupage(decoupage) === "leger" ? "léger" : "complet") : "arrêté"}`,
   ].join("\n");
 }
-setInterval(majInfos, 500);
+setInterval(majInfos, 250);
+document.getElementById("infos-bip").onclick = testerHautParleur;
+document.getElementById("infos-retour").onclick = () => { retourCoupe = false; coupeLarsen = false; sifflement = 0; niveaux = []; retourDepuis = 0; reglerRetour(); actualiserBoutons(); };
+const boutonMicro = document.getElementById("infos-micro");
+boutonMicro.hidden = !TEL;
+boutonMicro.onclick = () => {
+  profilMicro = (profilMicro + 1) % PROFILS_MICRO.length;
+  try { localStorage.setItem("grimaces-micro", String(profilMicro)); } catch {}
+  fermerMicro();
+  ajusterMicro().then(() => { reglerRetour(); actualiserBoutons(); });
+};
+const majBoutonMicro = () => { boutonMicro.textContent = "🎤 Micro, profil " + PROFILS_MICRO[profilMicro].nom + " ▸ changer"; };
+majBoutonMicro(); boutonMicro.addEventListener("click", majBoutonMicro);
+document.getElementById("infos-delegue").onclick = () => { try { localStorage.removeItem("grimaces-delegue"); } catch {} location.reload(); };
 boutonTel.textContent = `Mode téléphone : ${FORCE_TEL === "oui" ? "forcé OUI" : FORCE_TEL === "non" ? "forcé NON" : "automatique"} ▸ changer`;
 boutonTel.onclick = () => {
   const suivant = FORCE_TEL === "oui" ? "non" : FORCE_TEL === "non" ? null : "oui";
