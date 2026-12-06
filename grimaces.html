@@ -578,7 +578,8 @@ const REGLAGES = {
     sourcils: { hausse: 0.06, retour: 0.55, tenir: 0.15, pause: 0.15, delai: 1.0, suivi_bas: 4, suivi_haut: 20, bloque: 7 },
     // clin d'œil : un œil sous « ferme » × son ouverture au repos, l'autre au-dessus de « ouvert » × repos ;
     //   tolerance : marge accordée aux deux limites ; difference : écart minimum entre les deux yeux
-    clin:     { ferme: 0.5, ouvert: 0.75, tolerance: 0.08, difference: 0.2, tenir: 0.09, pause: 0.35 },
+    //   (chaque œil est mesuré par rapport à SA propre ouverture, suivie en continu : un œil naturellement plus petit marche aussi)
+  clin:     { ferme: 0.62, ouvert: 0.72, tolerance: 0.04, difference: 0.14, tenir: 0.09, pause: 0.35 },
     // bouche qui s'ouvre « pour les sons » : plus sensible que pour les flammes
     bouche_son: { ecart: 0.12, minimum: 0.16, retour: 0.72, tenir: 0.07, pause: 0.2 },
   },
@@ -662,11 +663,21 @@ const REGLAGES = {
   // bébé : hauteur de la voix, vibrato (petite voix qui tremblote), zozotement (souffle « th » à la place des « s »)
   voix_bebe:           { hauteur: 1.85, vibrato: 0.016, zozotement: 2.6, aigus: 9, volume: 1.15 },
   // serpent : le sifflement « ssss » suit la force de la voix (seuil : sous ce niveau, silence)
-  voix_serpent:        { volume: 0.34, seuil: 0.007, aigu: 6400, tremble: 0.18 },
+  voix_serpent:        { volume: 0.34, seuil: 0.007, aigu: 4800, tremble: 0.18, corps: 0.5, ambiance: 0.4 },     // corps : part du sifflement qui descend vers 1,3 kHz (audible sur de petits haut-parleurs)
   // musique extraterrestre (Zorglub) : volume général, pas = durée d'une note (s)
   musique:             { volume: 0.42, pas: 0.42, theremine: 0.34, bips: 0.16, soucoupe: 0.12 },
   // Voix « Dracula » : hauteur (1 = ta voix), echo (s) et son retour, duree et force de la réverbération d'église
   //          force : volume (haut-parleurs) ; trop fort, la voix repasse par le micro et s'emballe
+  // poussin : voix très aiguë qui piaille (trille rapide de hauteur, volume qui sautille)
+  voix_poussin:        { demi_tons: 16, trille: 0.05, trille_hz: 11, piaille: 0.3, piaille_hz: 8.5, volume: 1.0 },
+  // baveuse : grosse voix molle (grave, étouffée, qui ondule lentement) avec des bulles de bave quand on parle
+  voix_baveuse:        { hauteur: 0.6, mou: 2300, ondule: 0.07, ondule_hz: 3.4, bulles: 0.5, volume: 1.15 },
+  // décor montagne : la voix grelotte (hauteur et volume tremblent vite) et les dents claquent quand on parle
+  voix_froid:          { hz: 9.5, hauteur: 0.045, volume_tremble: 0.35, dents: 0.55, sensibilite: 14 },
+  // décor jungle : grand écho clair (Tarzan), sans réverbération ni grésillement
+  voix_tarzan:         { retard: 0.38, retour: 0.46, mouille: 0.8, sourd: 4200 },
+  // rire démoniaque : déclenché par un vrai rire (rafales « ha-ha-ha » séparées par de vrais creux) ou un très grand sourire
+  rire_detect:         { rafales: 4, creux: 0.3, mini_hz: 2.5, maxi_hz: 9, sourire: 0.22, tenir_sourire: 0.15 },
   voix_dracula:        { hauteur: 0.76, echo: 0.24, retour: 0.3, duree: 2.8, reverb: 0.9, force: 1.3 },
   // Voix « Zombie » et « Outre-tombe » : aucune saturation (elle faisait grésiller le souffle du micro).
   //   hauteur : × ta voix (0,75 = -5 demi-tons ; 0,68 = -6,7) ; octave : part d'une 2e voix une octave plus bas ;
@@ -764,7 +775,7 @@ const CATEGORIES = [
 const STYLES = [
   { nom: "🚫 Aucun" },
   { nom: "😇 L'Ange Trompeur",    choix: { surprise: "ange" } },
-  { nom: "🧛 Comte Dracouille",    voix: "dracula", choix: { transfo: "dracouille", decor: "espace", clin: "oui", son: "rire" } },
+  { nom: "🧛 Comte Dracouille",    voix: "dracula", choix: { transfo: "dracouille", decor: "espace", clin: "oui" } },
   { nom: "💀 Tonton Macchabée",    voix: "outretombe", choix: { transfo: "macchabee", decor: "montagne", mouvement: ["fantomes"] } },
   { nom: "🐷 Roger Rôti",          voix: "cochon", choix: { transfo: "cochon", lunettes: "lunettes_soleil", decor: "mer", degout: ["sueur"] } },
   { nom: "🥦 Papy Compost",        voix: "zombie", choix: { transfo: "zombie", lunettes: "lunettes_rondes", decor: "jungle", degout: ["morve"] } },
@@ -779,7 +790,7 @@ const STYLES = [
   { nom: "👴 Coup de vieux",       voix: "vieux", choix: { transfo: "vieux" } },
   { nom: "🧟 Zombie",              voix: "zombie", choix: { transfo: "zombie" } },
   { nom: "💀 Mort-vivant",         voix: "outretombe", choix: { transfo: "mort_vivant" } },
-  { nom: "🧛 Dracula",             voix: "dracula", choix: { transfo: "dracula", son: "rire" } },
+  { nom: "🧛 Dracula",             voix: "dracula", choix: { transfo: "dracula" } },
   { nom: "👁️ Troisième œil",      choix: { fou: ["troisieme_oeil"] } },
   { nom: "🙃 Organes échangés",    choix: { fou: ["organes"] } },
   { nom: "🪞 Visage miroir",       choix: { fou: ["miroir"] } },
@@ -811,7 +822,7 @@ const STYLES = [
   { nom: "😈 Lucifer Piment",      voix: "diable", choix: { oreilles: "cornes", yeux: "serpent", moustache: "moustache_fine", bouche_ouverte: "flammes", degout: ["sueur"] } },
   { nom: "🫏 Bourricot Chialeur",  voix: "ane", choix: { oreilles: "oreille_ane", dents: "lapin", degout: ["larmes", "bave"] } },
   { nom: "🧝 Elfe Enrhumé",        voix: "elfe", choix: { oreilles: "oreille_elfe", degout: ["morve"], clin: "oui", sourcils: "oui", son: "canard" } },
-  { nom: "🥚 Coco Mollet",         choix: { deformation: "oeuf", degout: ["sueur", "morve"], lunettes: "lunettes_rondes", sourcils: "oui" } },
+  { nom: "🥚 Coco Mollet",         voix: "poussin", choix: { deformation: "oeuf", degout: ["sueur", "morve"], lunettes: "lunettes_rondes", sourcils: "oui" } },
   { nom: "Afro",                  choix: { cheveux: "afro" } },
   { nom: "Crête punk",            choix: { cheveux: "crete_punk" } },
   { nom: "Banane",                choix: { cheveux: "banane" } },
@@ -832,7 +843,7 @@ const STYLES = [
   { nom: "🐍 Yeux de serpent",    voix: "serpent", choix: { yeux: "serpent" } },
   { nom: "🐱 Yeux de chat",       voix: "chat", choix: { yeux: "chat" } },
   { nom: "👶 Tête de bébé",        voix: "bebe", choix: { deformation: "bebe" } },
-  { nom: "👄 Bouche géante",       choix: { deformation: "bouche_geante" } },
+  { nom: "👄 Bouche géante",       voix: "baveuse", choix: { deformation: "bouche_geante" } },
   { nom: "🥚 Tête d'œuf",          choix: { deformation: "oeuf" } },
   { nom: "🫓 Tête écrasée",        choix: { deformation: "ecrasee" } },
   { nom: "🔥 Cracheur de feu",     choix: { bouche_ouverte: "flammes" } },
@@ -909,7 +920,7 @@ const GROSSIR_YEUX = 1.9;
 const GROSSIR_NEZ = 1.75;
 const NB_VISAGES = 3;
 // ---------- Téléphone ou tablette : réglages plus légers (sur PC, rien ne change) ----------
-const NUMERO = "2.3";                       // version affichée dans « Infos » ; à changer aussi dans index.html
+const NUMERO = "2.4";                       // version affichée dans « Infos » ; à changer aussi dans index.html
 const lireReglage = (cle) => { try { return localStorage.getItem(cle); } catch { return null; } };
 const FORCE_TEL = lireReglage("grimaces-tel");                      // "oui", "non" ou rien (automatique)
 const AUTO_TEL = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
@@ -1018,7 +1029,7 @@ function ligneCategorie(categorie) {
   for (const [valeur, texte] of [[null, categorie.aucun || "Aucun"], ...categorie.options]) {
     if (!categorie.multi) {
       const b = bouton(boite, texte, () => choix[cle] === valeur, () => {
-        const animal = choix.transfo, oreilles = choix.oreilles, moitie = choix.moitie;
+        const animal = choix.transfo, oreilles = choix.oreilles, moitie = choix.moitie, deformation = choix.deformation;
         if (valeur !== null) liberer(cle, valeur);
         choix[cle] = valeur;
         // la tête géante a besoin d'un décor : sans décor, elle s'en va aussi
@@ -1030,6 +1041,7 @@ function ligneCategorie(categorie) {
         suivreVoixTransfo(animal);
         suivreVoixOreilles(oreilles);
         suivreVoixMoitie(moitie);
+        suivreVoixDeformation(deformation);
       });
       if (valeur !== null) rafraichir.push(() => b.classList.toggle("gene", genes(cle, valeur).length > 0));
     } else if (valeur === null) {
@@ -3199,7 +3211,7 @@ function reglerRetour() {
   // certaines voix sortent plus fort ; sous la radio de l'espace, c'est elle qui fixe le niveau
   const o = voix && radioVoulue() && !ANIMALE(voix) ? REGLAGES.voix_radio : REGLAGES["voix_" + voix];
   busVoix.gain.value = 0.85 * (o?.force_video ?? 1);
-  retourVoix.gain.value = (voix || radioVoulue()) && besoinsMicro.has("retour") && !retourCoupe && !muet ? volumeRetour * (voix ? o?.force ?? 1 : 1) : 0;
+  retourVoix.gain.value = (voix || radioVoulue() || decorVoix()) && besoinsMicro.has("retour") && !retourCoupe && !muet ? volumeRetour * (voix ? o?.force ?? 1 : 1) : 0;
 }
 
 // Retard (ms) que prennent les traitements de la voix choisie, mesuré sur téléphone (voir « Infos »).
@@ -3416,9 +3428,6 @@ const VAMPIRE = (v) => v === "dracula" || v === "dracouille";
 let rireAmene = false;
 function suivreVoixTransfo(avant) {
   if (choix.transfo === avant) return;
-  if (rireAmene && choix.son === "rire") choix.son = null;
-  rireAmene = VAMPIRE(choix.transfo) && !choix.son;
-  if (rireAmene) choix.son = "rire";
   if (VOIX_TRANSFO[choix.transfo]) changerVoix(VOIX_TRANSFO[choix.transfo]);
   else if (VOIX_TRANSFO[avant] && voix === VOIX_TRANSFO[avant]) changerVoix(VOIX_OREILLES[choix.oreilles] ?? (choix.fou.includes("fondant") ? "fondu" : null));
 }
@@ -3428,6 +3437,12 @@ function suivreVoixOreilles(avant) {
   if (choix.oreilles === avant) return;
   if (VOIX_OREILLES[choix.oreilles]) changerVoix(VOIX_OREILLES[choix.oreilles]);
   else if (VOIX_OREILLES[avant] && voix === VOIX_OREILLES[avant]) changerVoix(VOIX_TRANSFO[choix.transfo] ?? (choix.fou.includes("fondant") ? "fondu" : null));
+}
+// « Bouche géante » amène sa voix baveuse ; l'enlever la retire.
+function suivreVoixDeformation(avant) {
+  if (choix.deformation === avant) return;
+  if (choix.deformation === "bouche_geante") changerVoix("baveuse");
+  else if (avant === "bouche_geante" && voix === "baveuse") changerVoix(VOIX_TRANSFO[choix.transfo] ?? VOIX_OREILLES[choix.oreilles] ?? null);
 }
 // « Moitié mort-vivant » amène sa voix à moitié morte ; l'enlever la retire.
 let doserMoitie = null;
@@ -3460,6 +3475,26 @@ function eglise(duree) {
 }
 // Bruit blanc de deux secondes, pour les souffles, chuchotements et craquements.
 let tamponBruit = null;
+// Claquements de dents : séries de petits « tac » secs (≈ 15 par seconde) séparées par de courts répits. Boucle de 1,6 s.
+let tamponDentsCache = null, tamponBullesCache = null;
+function tamponDents() {
+  if (tamponDentsCache && tamponDentsCache.sampleRate === audio.sampleRate) return tamponDentsCache;
+  const sr = audio.sampleRate, t = audio.createBuffer(1, Math.round(sr * 1.6), sr), d = t.getChannelData(0);
+  const tac = (debut, f, force) => { for (let i = 0; i < sr * 0.02; i++) { const x = i / sr; if (debut + i < d.length) d[debut + i] += force * Math.sin(2 * Math.PI * f * x) * Math.exp(-x / 0.0034) * (1 - Math.exp(-x / 0.0003)); } };
+  for (const depart of [0.05, 0.62, 1.12]) for (let k = 0; k < 4 + (depart > 1 ? 1 : 0); k++) tac(Math.round((depart + k * 0.066 + (k % 2) * 0.004) * sr), 1900 + 700 * ((k * 7) % 3), 0.75);
+  return (tamponDentsCache = t);
+}
+// Bulles de bave : petites bulles qui éclatent (hauteur qui monte vite puis s'éteint). Boucle de 1,5 s.
+function tamponBulles() {
+  if (tamponBullesCache && tamponBullesCache.sampleRate === audio.sampleRate) return tamponBullesCache;
+  const sr = audio.sampleRate, t = audio.createBuffer(1, Math.round(sr * 1.5), sr), d = t.getChannelData(0);
+  for (const [debut, f0] of [[0.08, 230], [0.31, 310], [0.52, 260], [0.83, 350], [1.07, 240], [1.28, 300]]) {
+    const n = Math.round(sr * 0.05), o = Math.round(debut * sr);
+    let ph = 0;
+    for (let i = 0; i < n && o + i < d.length; i++) { const x = i / sr; ph += 2 * Math.PI * (f0 + 1400 * x) / sr; d[o + i] += 0.7 * Math.sin(ph) * Math.exp(-x / 0.014); }
+  }
+  return (tamponBullesCache = t);
+}
 function bruitBlanc() {
   if (!tamponBruit) {
     tamponBruit = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
@@ -3556,6 +3591,28 @@ function brancherVoix() {
     return f;
   };
   const oscillateur = (forme, freq) => { const o = noeud(audio.createOscillator()); o.type = forme; o.frequency.value = freq; o.start(); return o; };
+  // vibrato : un retard qui ondule (la hauteur monte et descend de « ecart » environ, à « hz »)
+  const trille = (ecart, hz) => {
+    const d = audio.createDelay(0.1);
+    d.delayTime.value = 0.01;
+    suite(d);
+    const a = noeud(gain(ecart / (2 * Math.PI * hz)));
+    oscillateur("sine", hz).connect(a); a.connect(d.delayTime);
+  };
+  const tremolo = (profondeur, hz) => {
+    const t = suite(gain(1 - profondeur / 2)), l = noeud(gain(profondeur / 2));
+    oscillateur("sine", hz).connect(l); l.connect(t.gain);
+  };
+  // un son en boucle (claquements, bulles) qui n'est entendu que pendant que tu parles
+  const droitCourbe = Float32Array.from({ length: 1025 }, (_, i) => Math.abs(i / 512 - 1));
+  const sousParole = (tampon, dose, vers) => {
+    const source = noeud(audio.createBufferSource()), droit = noeud(audio.createWaveShaper()), suit = noeud(filtre("lowpass", 12, 0.5));
+    const sens = noeud(gain(dose * 8)), vanne = noeud(gain(0));
+    source.buffer = tampon; source.loop = true; source.start();
+    droit.curve = droitCourbe;
+    sourceMicro.connect(droit); droit.connect(suit); suit.connect(sens); sens.connect(vanne.gain);
+    source.connect(vanne); vanne.connect(vers);
+  };
   const changeur = (rapport) => {
     const n = new AudioWorkletNode(audio, "hauteur", { numberOfInputs: 1, outputChannelCount: [1], processorOptions: { rapport, court: TEL } });
     n.stop = () => n.port.postMessage("fin");
@@ -3703,11 +3760,30 @@ function brancherVoix() {
     sourceMicro.connect(bas); bas.connect(haut); haut.connect(droit); droit.connect(suit); suit.connect(ouvre); ouvre.connect(dose); dose.connect(vanne.gain);
     const souffle = noeud(audio.createBufferSource());
     souffle.buffer = bruitBlanc(); souffle.loop = true; souffle.start();
-    const net = noeud(filtre("highpass", 4200, 0.8)), net2 = noeud(filtre("highpass", 3800, 0.8)), pointe = noeud(filtre("peaking", r.aigu, 1.6, 11));
+    const net = noeud(filtre("highpass", 2500, 0.8)), net2 = noeud(filtre("highpass", 2200, 0.8)), pointe = noeud(filtre("peaking", r.aigu, 1.4, 9));
+    const bas2 = noeud(filtre("bandpass", 1300, 0.9)), dessous = noeud(gain(r.corps));
+    souffle.connect(bas2); bas2.connect(dessous);
     const langue = noeud(gain(1 - r.tremble)), battement = noeud(gain(r.tremble));
     oscillateur("sine", 21).connect(battement); battement.connect(langue.gain);   // la langue qui tremble
-    souffle.connect(net); net.connect(net2); net2.connect(pointe); pointe.connect(langue); langue.connect(vanne);
+    souffle.connect(net); net.connect(net2); net2.connect(pointe); pointe.connect(langue); langue.connect(vanne); dessous.connect(langue);
     bout = vanne;
+  } else if (voix === "poussin") {
+    const r = REGLAGES.voix_poussin;
+    hauteur(2 ** (r.demi_tons / 12));
+    suite(filtre("highpass", 420, 0.7));
+    suite(filtre("peaking", 3300, 1.1, 5));
+    suite(filtre("highshelf", 5200, 1, 3));
+    trille(r.trille, r.trille_hz);                                  // la hauteur trille, comme un piaillement
+    tremolo(r.piaille, r.piaille_hz);                               // et le volume sautille
+    suite(gain(r.volume));
+  } else if (voix === "baveuse") {
+    const r = REGLAGES.voix_baveuse;
+    hauteur(r.hauteur);
+    suite(filtre("lowshelf", 220, 0.8, 7));
+    suite(filtre("lowpass", r.mou, 0.6));                           // voix étouffée, molle
+    trille(r.ondule, r.ondule_hz);                                  // elle ondule lentement
+    const corps = suite(gain(r.volume));
+    sousParole(tamponBulles(), r.bulles, corps);                    // bulles de bave quand on parle
   } else if (voix === "grave") {
     hauteur(0.68);
     suite(filtre("lowshelf", 260, 1, 7));
@@ -3863,6 +3939,24 @@ function brancherVoix() {
       bandeauTemporaire("Ce navigateur ne sait pas fabriquer cette voix.");
     }
   }
+  if (decorVoix() === "montagne" && !ANIMALE(voix)) {
+    // froid : la voix tremble (hauteur et volume, vite) et les dents claquent pendant qu'on parle
+    const r = REGLAGES.voix_froid;
+    trille(r.hauteur, r.hz);
+    tremolo(r.volume_tremble, r.hz * 1.35);
+    const corps = suite(gain(1));
+    sousParole(tamponDents(), r.sensibilite * r.dents / 8, corps);
+  }
+  if (decorVoix() === "jungle" && !ANIMALE(voix)) {
+    // Tarzan : un grand écho clair qui s'éloigne (retard + boucle adoucie), la voix reste nette devant
+    const r = REGLAGES.voix_tarzan;
+    const depart = bout, sortie = noeud(gain(1));
+    depart.connect(sortie);
+    const retard = noeud(audio.createDelay(2)), sourd = noeud(filtre("lowpass", r.sourd, 0.6)), boucle = noeud(gain(r.retour)), mouille = noeud(gain(r.mouille));
+    retard.delayTime.value = r.retard;
+    depart.connect(retard); retard.connect(sourd); sourd.connect(boucle); boucle.connect(retard); sourd.connect(mouille); mouille.connect(sortie);
+    bout = sortie;
+  }
   if (radioVoulue() && !ANIMALE(voix)) {
     // casque d'astronaute : voix de radio qui grésille (par-dessus la voix choisie, s'il y en a une)
     const r = REGLAGES.voix_radio;
@@ -3969,6 +4063,26 @@ async function ajusterMicro() {
 }
 
 // ---------- Sons choisis : le micro guette les débuts de phrase et les sifflements ----------
+// Rire : au moins 4 rafales sonores courtes (2,5 à 9 par seconde, régulières) séparées par de vrais creux
+// (le son retombe sous 30 % de la rafale). La parole ne descend pas aussi bas entre deux syllabes.
+function detecterRire(q, e, seuil, t) {
+  const R = REGLAGES.rire_detect, L = q.rire ??= { haut: false, creuxMin: 1, crete: 0, rafales: [], t0: 0 };
+  if (!L.haut && e > seuil * 1.6) { L.haut = true; L.crete = e; L.t0 = t; L.creuxMin = 1; }
+  else if (L.haut) {
+    L.crete = Math.max(L.crete, e);
+    if (e < L.crete * R.creux) {                                        // la rafale se termine par un vrai creux
+      L.haut = false;
+      L.rafales.push({ t: L.t0, duree: t - L.t0, creux: true });
+    } else if (t - L.t0 > 0.45) { L.haut = false; L.rafales.length = 0; }   // trop long : de la parole, pas un « ha »
+  }
+  L.rafales = L.rafales.filter((x) => t - x.t < 1.6);
+  const l = L.rafales;
+  if (l.length >= R.rafales) {
+    const g = l.slice(-R.rafales).map((x, i, a) => (i ? x.t - a[i - 1].t : null)).slice(1);
+    const moy = g.reduce((a, b) => a + b, 0) / g.length;
+    if (moy > 1 / R.maxi_hz && moy < 1 / R.mini_hz && g.every((x) => Math.abs(x - moy) < moy * 0.45)) { L.rafales.length = 0; declencherSon("rire"); }
+  }
+}
 function suivreSons() {
   if (!!choix.son !== besoinsMicro.has("son")) {
     if (choix.son) besoinsMicro.add("son"); else besoinsMicro.delete("son");
@@ -3982,12 +4096,13 @@ function suivreSons() {
   const e = Math.sqrt(onde.reduce((a, v) => a + v * v, 0) / onde.length);
   q.fond = e < q.fond ? Math.max(0.001, e) : Math.min(0.03, q.fond * 1.004);
   const seuil = Math.max(r.seuil, q.fond * 3.5);
+  if (choix.son === "rire") detecterRire(q, e, seuil, t);
   // pendant qu'un son (ou le perroquet) sort des haut-parleurs, ce que le micro entend ne compte pas
   if (t < q.fin + 0.25 || t < perroquet.sourd) { if (e < seuil) q.tait += pas; q.monte = q.siffle = 0; return; }
   if (e > seuil) {
     if (q.tait >= r.silence) {
       q.monte += pas;
-      if (q.monte >= 0.06) { q.tait = q.monte = 0; if (r.parole) declencherSon("parole"); }
+      if (q.monte >= 0.06) { q.tait = q.monte = 0; if (r.parole && choix.son !== "rire") declencherSon("parole"); }
     } else q.tait = 0;
   } else { q.tait += pas; q.monte = 0; }
   // sifflement : presque toute l'énergie sur une seule note aiguë, qui se tient
@@ -4137,7 +4252,7 @@ async function testerVoix() {
   const boite = document.createElement("div");
   boite.className = "choix";
   ligne.append(titre, boite);
-  for (const [valeur, texte] of [[null, "Normale"], ["canard", "Canard"], ["robot", "Robot"], ["grave", "Grave"], ["helium", "Hélium"], ["princesse", "👸 Princesse"], ["moitie", "🌓 Moitié mort-vivant"], ["cochon", "🐷 Cochon"], ["chien", "🐶 Chien"], ["dracula", "🧛 Dracula"], ["zombie", "🧟 Zombie"], ["outretombe", "⚰️ Outre-tombe"], ["singe", "🐵 Singe"], ["vieux", "👴 Vieux"], ["fondu", "🫠 Fondu"], ["bebe", "👶 Bébé"], ["chat", "🐱 Chat"], ["souris", "🐭 Souris"], ["serpent", "🐍 Serpent"], ["diable", "😈 Diable"], ["ane", "🫏 Âne"], ["elfe", "🧝 Elfe"]]) {
+  for (const [valeur, texte] of [[null, "Normale"], ["canard", "Canard"], ["robot", "Robot"], ["grave", "Grave"], ["helium", "Hélium"], ["princesse", "👸 Princesse"], ["moitie", "🌓 Moitié mort-vivant"], ["cochon", "🐷 Cochon"], ["chien", "🐶 Chien"], ["dracula", "🧛 Dracula"], ["zombie", "🧟 Zombie"], ["outretombe", "⚰️ Outre-tombe"], ["singe", "🐵 Singe"], ["vieux", "👴 Vieux"], ["fondu", "🫠 Fondu"], ["bebe", "👶 Bébé"], ["chat", "🐱 Chat"], ["souris", "🐭 Souris"], ["serpent", "🐍 Serpent"], ["poussin", "🐥 Poussin"], ["baveuse", "👄 Baveuse"], ["diable", "😈 Diable"], ["ane", "🫏 Âne"], ["elfe", "🧝 Elfe"]]) {
     bouton(boite, texte, () => voix === valeur, () => {
       changerVoix(valeur);
       // la voix fondue suit le visage : sans « Visage qui fond », elle ne changerait rien
@@ -4151,7 +4266,7 @@ async function testerVoix() {
   reglages.className = "choix retour";
   const couper = bouton(reglages, "", () => retourCoupe, () => { retourCoupe = !retourCoupe; coupeLarsen = false; reglerRetour(); });
   couper.id = "couper-retour";
-  rafraichir.push(() => { couper.textContent = retourCoupe ? "🔊 Remettre le retour voix" : "🔇 Couper le retour voix"; couper.disabled = !voix && !radioVoulue(); });
+  rafraichir.push(() => { couper.textContent = retourCoupe ? "🔊 Remettre le retour voix" : "🔇 Couper le retour voix"; couper.disabled = !voix && !radioVoulue() && !decorVoix(); });
   const etiquette = document.createElement("label");
   etiquette.textContent = "🔉 Volume du retour ";
   const curseur = document.createElement("input");
@@ -4188,6 +4303,7 @@ function grimaces(p) {
   const oeil = (paires, a, b) => paires.reduce((s, [h, bas]) => s + d(h, bas), 0) / paires.length / Math.max(1, d(a, b));
   return {
     bouche: d(13, 14) / Math.max(1, d(61, 291)),
+    sourire: d(61, 291) / Math.max(1, d(234, 454)),
     sourcils: (d(105, 33) + d(105, 133) + d(334, 263) + d(334, 362)) / 4 / Math.max(1, d(33, 263)),
     oeilA: oeil([[159, 145], [158, 153], [160, 144]], 33, 133),
     oeilB: oeil([[386, 374], [385, 380], [387, 373]], 263, 362),
@@ -4237,6 +4353,7 @@ const grandSeulement = () => choix.son === "bebe" && voix === "bebe";
 // Un son choisi repart à chaque occasion (début de phrase, sifflement, bouche qui s'ouvre), jamais plus vite que « delai ».
 function declencherSon(origine) {
   if (!choix.son || !audio || audio.currentTime < sonAuto.libre) return false;
+  if (choix.son === "rire" && origine !== "rire") return false;      // le rire ne part que sur un vrai rire, jamais en parlant
   if (grandSeulement() && origine !== "grande") return false;
   if (muet || audio.state !== "running") return false;
   jouer(choix.son);
@@ -4267,6 +4384,12 @@ function surveiller(piste, t) {
   const parle = force.bouche || (!!v && v.bouche > seuil);
   const clos = !force.bouche && (!v || v.bouche < seuil * S.retour);
   if (declencheur(d.son, parle, clos, t, force.bouche ? { tenir: 0, pause: 0 } : S) && REGLAGES.son_auto.bouche) declencherSon("bouche");
+  // Rire : un très grand sourire (bouche bien plus large qu'au repos) déclenche aussi le rire démoniaque
+  if (choix.son === "rire") {
+    const Rr = R.rire_detect ?? REGLAGES.rire_detect, large = force.sourire !== undefined ? force.sourire : (!!v && !!repos && v.sourire > repos.sourire * (1 + Rr.sourire));
+    d.rire ??= neuf();
+    if (declencheur(d.rire, large, !large, t, { tenir: Rr.tenir_sourire, pause: 2 })) declencherSon("rire");
+  }
   // Bouche grande ouverte (cri de bébé avec la voix de bébé, sorcière).
   const G = R.grande_bouche;
   d.grande ??= neuf();
@@ -4296,7 +4419,13 @@ function surveiller(piste, t) {
   let cote = -1;
   if (repos) {
     const w = grimaces(piste.brut ?? piste.points), C = R.clin;
-    let a = w.oeilA / repos.oeilA, b = w.oeilB / repos.oeilB;
+    // ouverture « normale » de chaque œil, suivie à part : monte vite, redescend très lentement (un œil fermé ne la baisse pas)
+    const dt1 = Math.min(0.2, Math.max(0, t - (d.heureClin ?? t)));
+    d.heureClin = t;
+    // (aucun repère du calibrage : un clin d'œil fait pendant le calibrage le fausserait pour un seul œil)
+    const suivi = (base, v) => (base === undefined ? v : base + (v - base) * Math.min(1, dt1 / (v > base ? 0.4 : 12)));
+    d.baseA = suivi(d.baseA, w.oeilA); d.baseB = suivi(d.baseB, w.oeilB);
+    let a = w.oeilA / d.baseA, b = w.oeilB / d.baseB;
     if (TEST.actif && TEST.forcer.yeux) [a, b] = TEST.forcer.yeux;
     if (a < C.ferme + C.tolerance && b > C.ouvert - C.tolerance && b - a > C.difference) cote = 0;
     if (b < C.ferme + C.tolerance && a > C.ouvert - C.tolerance && a - b > C.difference) cote = 1;
@@ -8307,8 +8436,9 @@ function bulle(p, m, piste, t) {
 // =====================================================================
 const vivant = { nom: null, debut: 0, ambiance: null, cycles: {}, journal: [] };
 function radioVoulue() { return choix.decor === "espace"; }
+function decorVoix() { return choix.decor === "montagne" || choix.decor === "jungle" ? choix.decor : null; }   // montagne : voix qui grelotte ; jungle : écho
 // Le retour dans les haut-parleurs sert à une voix choisie, ou à la radio de l'espace.
-function besoinRetour() { if (voix || radioVoulue()) besoinsMicro.add("retour"); else besoinsMicro.delete("retour"); }
+function besoinRetour() { if (voix || radioVoulue() || decorVoix()) besoinsMicro.add("retour"); else besoinsMicro.delete("retour"); }
 
 // ---------- Ambiances sonores ----------
 function arreterAmbiance() {
@@ -8399,6 +8529,8 @@ function suivreDecor() {
       reglerRetour(); actualiserBoutons();
       if (ouvert && vivant.nom === "jungle") bandeauTemporaire("🦜 Dis une phrase puis tais-toi : le perroquet la répète.");
       if (ouvert && vivant.nom === "espace") bandeauTemporaire("📻 Parle à la radio ! Si ça siffle, mets un casque.");
+      if (ouvert && vivant.nom === "montagne") bandeauTemporaire("🥶 Parle : ta voix grelotte de froid ! Si ça siffle, mets un casque.");
+      if (ouvert && vivant.nom === "jungle" && !voix) bandeauTemporaire("🌴 Parle : ta voix résonne dans la jungle ! Si ça siffle, mets un casque.");
     });
   }
   if (!audio) return;
@@ -9558,6 +9690,7 @@ if (TEST.actif) {
     rendus: () => pistes.map((x) => x.rendu || x.points),
     segm,
     pistes: () => pistes,
+    mesureYeux: (p) => grimaces(p),
     filmSon: () => ({ imageMs: retardImage, filmMs: retardFilm ? retardFilm.delayTime.value * 1000 : null, chaineMs: retardChaineMs(), infos: infosSon() }),
   };
 }
