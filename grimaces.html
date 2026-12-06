@@ -648,7 +648,7 @@ const REGLAGES = {
   // une vraie webcam bouge toujours un peu (respiration, paroles), ces petits mouvements sont ignorés
   fondant:             { attente: 3, montee: 2.5, retour: 0.45, seuil: 0.17, suivi: 1.2, coulure: 0.2, goutte: 0.3 },
   miroir:              { balayage: 0.27, vitesse: 1.1 },               // l'axe glisse de part et d'autre du nez (largeurs de visage)
-  voix:                { volume: 0.45, fort: 0.08 },                   // retour en direct au départ ; niveau à partir duquel on guette le sifflement
+  voix:                { volume: 0.45, fort: 0.08, ecretage_tel: 0.12, gain_tel: 2.4, gain_tel_monstre: 3.5 },                   // retour en direct au départ ; niveau à partir duquel on guette le sifflement
   // Voix « Cochon » et « Chien » : la vraie voix est remplacée par un cri à chaque syllabe entendue au micro.
   //   sensibilite : de 0 (il faut parler fort) à 1 (le moindre son déclenche) ; delai : temps mini entre deux cris (s)
   //   volume : force des cris ; duree : longueur maxi d'un cri (s) ; chevauchement : part du cri jouée avant d'en accepter un autre
@@ -905,7 +905,7 @@ const GROSSIR_YEUX = 1.9;
 const GROSSIR_NEZ = 1.75;
 const NB_VISAGES = 3;
 // ---------- Téléphone ou tablette : réglages plus légers (sur PC, rien ne change) ----------
-const NUMERO = "2.1";                       // version affichée dans « Infos » ; à changer aussi dans index.html
+const NUMERO = "2.2";                       // version affichée dans « Infos » ; à changer aussi dans index.html
 const lireReglage = (cle) => { try { return localStorage.getItem(cle); } catch { return null; } };
 const FORCE_TEL = lireReglage("grimaces-tel");                      // "oui", "non" ou rien (automatique)
 const AUTO_TEL = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
@@ -1258,7 +1258,7 @@ function creerOuvrier(choixDelegue) {
 }
 // Envoie la dernière image caméra dès que l'arrière-plan est libre (deux images au plus en route) ; rend les points
 // quand ils sont arrivés, avec l'image dont ils viennent (cadrePret) : c'est elle qu'on affiche avec les effets.
-let cadrePret = null, cadreAffiche = null;
+let cadrePret = null, cadreAffiche = null, retardImage = 0;      // retardImage : âge (ms) de l'image affichée
 function detecterAilleurs(d) {
   const r = d.resultat;
   d.resultat = null;
@@ -2640,6 +2640,12 @@ let audio = null, sortieSon = null, limiteSons = null, muet = false;
 const journalSons = [];
 let finale = null, finaleVideo = null;
 // Dernier étage : tout est monté de « general », puis un limiteur et un plafond empêchent la saturation.
+// Téléphone : un compresseur Web Audio retarde le son de 6 ms ; sur le chemin de la voix on met à la place un écrêtage doux, sans retard.
+function limiteRapide(seuil, plafond = 1) {
+  const f = audio.createWaveShaper();
+  f.curve = Float32Array.from({ length: 4097 }, (_, i) => { const x = i / 2048 - 1, a = Math.abs(x); return Math.sign(x) * (a < seuil ? a : seuil + (plafond - seuil) * Math.tanh((a - seuil) / (plafond - seuil))); });
+  return f;
+}
 function creerFinale() {
   const entree = audio.createGain(), limiteur = audio.createDynamicsCompressor(), compense = audio.createGain(), plafond = audio.createWaveShaper();
   entree.gain.value = REGLAGES.sons.general;
@@ -2647,7 +2653,9 @@ function creerFinale() {
   compense.gain.value = 0.77;                                       // annule le rattrapage automatique du compresseur
   plafond.curve = Float32Array.from({ length: 4097 }, (_, i) => { const x = i / 2048 - 1, a = Math.abs(x); return Math.sign(x) * (a < 0.8 ? a : 0.8 + 0.17 * Math.tanh((a - 0.8) / 0.17)); });
   entree.connect(limiteur); limiteur.connect(compense); compense.connect(plafond);
-  return { entree, sortie: plafond };
+  const directe = audio.createGain();                                // voix du téléphone : sans le limiteur à retard
+  directe.connect(compense);
+  return { entree, directe, sortie: plafond };
 }
 // Coupe net tous les sons en cours (changement de style, bouton Muet) : l'ancien tuyau est jeté.
 function couperSons() {
@@ -2667,7 +2675,7 @@ function activerSon() {
   const C = window.AudioContext || window.webkitAudioContext;
   if (!C) return;
   if (!audio) {
-    audio = new C();
+    audio = TEL ? new C({ latencyHint: "interactive" }) : new C();   // téléphone : le plus court délai possible (fréquence = celle du matériel)
     const limite = limiteSons = audio.createDynamicsCompressor();
     finale = creerFinale(); finaleVideo = creerFinale();             // haut-parleurs ; vidéo enregistrée
     finale.sortie.connect(audio.destination);
@@ -2847,7 +2855,7 @@ registerProcessor("hauteur", class extends AudioWorkletProcessor {
     this.rapport = o.processorOptions.rapport;
     this.t = new Float32Array(16384);
     this.n = 0; this.d = 0;
-    this.f = Math.round(sampleRate * 0.05);
+    this.f = Math.round(sampleRate * (o.processorOptions.court ? 0.03 : 0.05));       // fenêtre = retard moyen de la moitié
     this.port.onmessage = () => { this.fin = true; };
   }
   lire(retard) {
@@ -3023,11 +3031,11 @@ registerProcessor("vocodeur", class extends AudioWorkletProcessor {
 registerProcessor("monstre", class extends AudioWorkletProcessor {
   constructor(o) {
     super();
-    const { hauteur, octave } = o.processorOptions;
+    const { hauteur, octave, court } = o.processorOptions;
     this.t = new Float32Array(16384); this.n = 0;
     this.tetes = [{ v: hauteur, d: 600, g: 1 }, { v: hauteur / 2, d: 900, g: octave }];
     for (const q of this.tetes) q.reste = 0;
-    this.X = Math.round(sampleRate * 0.01); this.max = Math.round(sampleRate * 0.05);
+    this.X = Math.round(sampleRate * 0.01); this.max = Math.round(sampleRate * (court ? 0.032 : 0.05));
     this.env = 0; this.fond = 0.01; this.crete = 0; this.porte = 0; this.tenue = 0;
     this.a = 1 - Math.exp(-1 / (0.004 * sampleRate)); this.b = 1 - Math.exp(-1 / (0.06 * sampleRate));
     this.ouvre = 1 - Math.exp(-1 / (0.006 * sampleRate)); this.ferme = 1 - Math.exp(-1 / (0.12 * sampleRate));
@@ -3109,19 +3117,26 @@ registerProcessor("capte", class extends AudioWorkletProcessor {
 function preparerBus() {
   activerSon();
   if (!audio || busVoix) return;
-  entreeBus = audio.createDynamicsCompressor();
+  entreeBus = TEL ? audio.createGain() : audio.createDynamicsCompressor();
+  if (TEL) entreeBus.gain.value = REGLAGES.voix.gain_tel;               // le compresseur remontait aussi les voix faibles
   busVoix = audio.createGain();
   busVoix.gain.value = 0.85;
   retourVoix = audio.createGain();
   retourVoix.gain.value = 0;
   entreeBus.connect(busVoix);
   // vers les haut-parleurs seulement : un limiteur qui écrase tout emballement, puis le volume
-  const limiteur = audio.createDynamicsCompressor();
-  limiteur.threshold.value = -20; limiteur.knee.value = 4; limiteur.ratio.value = 20;
-  limiteur.attack.value = 0.002; limiteur.release.value = 0.15;
+  let limiteur;
+  if (TEL) {
+    limiteur = limiteRapide(REGLAGES.voix.ecretage_tel, 0.5);
+    retourVoix.connect(finale.directe);
+  } else {
+    limiteur = audio.createDynamicsCompressor();
+    limiteur.threshold.value = -20; limiteur.knee.value = 4; limiteur.ratio.value = 20;
+    limiteur.attack.value = 0.002; limiteur.release.value = 0.15;
+    retourVoix.connect(finale.entree);
+  }
   busVoix.connect(limiteur);
   limiteur.connect(retourVoix);
-  retourVoix.connect(finale.entree);
   busVoix.connect(finaleVideo.entree);
   guetteur = audio.createAnalyser();                                 // écoute le micro brut pour repérer un sifflement
   guetteur.fftSize = 2048;
@@ -3134,6 +3149,14 @@ function reglerRetour() {
   const o = voix && radioVoulue() && !ANIMALE(voix) ? REGLAGES.voix_radio : REGLAGES["voix_" + voix];
   busVoix.gain.value = 0.85 * (o?.force_video ?? 1);
   retourVoix.gain.value = (voix || radioVoulue()) && besoinsMicro.has("retour") && !retourCoupe && !muet ? volumeRetour * (voix ? o?.force ?? 1 : 1) : 0;
+}
+
+// Retard (ms) que prennent les traitements de la voix choisie, mesuré sur téléphone (voir « Infos »).
+const RETARD_VOIX = { dracula: 8, robot: 20, bebe: 26, grave: 13, helium: 21, outretombe: 35, zombie: 33, diable: 33, moitie: 35 };
+function retardChaineMs() { return voix && !ANIMALE(voix) ? RETARD_VOIX[voix] ?? 25 : 0; }
+function retardSonMs() {
+  if (!audio) return null;
+  return ((audio.baseLatency || 0) + (audio.outputLatency || 0)) * 1000 + (micro ? retardChaineMs() : 0);
 }
 
 // Larsen : un son presque pur et fort qui dure, ou un son fort parfaitement constant. La parole varie sans cesse.
@@ -3374,7 +3397,7 @@ function eglise(duree) {
   for (let c = 0; c < 2; c++) {
     const d = tampon.getChannelData(c);
     let lisse = 0;
-    for (let i = Math.round(sr * 0.03); i < n; i++) {
+    for (let i = Math.round(sr * (TEL ? 0.002 : 0.03)); i < n; i++) {
       const k = i / n;
       lisse += (Math.random() * 2 - 1 - lisse) * (0.6 - 0.45 * k);
       d[i] = lisse * Math.exp(-4.5 * k) * (1 - k);
@@ -3481,7 +3504,7 @@ function brancherVoix() {
   };
   const oscillateur = (forme, freq) => { const o = noeud(audio.createOscillator()); o.type = forme; o.frequency.value = freq; o.start(); return o; };
   const changeur = (rapport) => {
-    const n = new AudioWorkletNode(audio, "hauteur", { numberOfInputs: 1, outputChannelCount: [1], processorOptions: { rapport } });
+    const n = new AudioWorkletNode(audio, "hauteur", { numberOfInputs: 1, outputChannelCount: [1], processorOptions: { rapport, court: TEL } });
     n.stop = () => n.port.postMessage("fin");
     return n;
   };
@@ -3493,7 +3516,7 @@ function brancherVoix() {
   // chuchotement qui suit les mots, petits échos courts. Aucune saturation.
   const monstre = (r, bandes) => {
     if (!hauteurPrete) { suite(gain(0)); bandeauTemporaire("Ce navigateur ne sait pas changer la hauteur de la voix."); return bout; }
-    const machine = new AudioWorkletNode(audio, "monstre", { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [1, 1], processorOptions: { hauteur: r.hauteur, octave: r.octave } });
+    const machine = new AudioWorkletNode(audio, "monstre", { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [1, 1], processorOptions: { hauteur: r.hauteur, octave: r.octave, court: TEL } });
     machine.stop = () => machine.port.postMessage("fin");
     suite(machine);
     suite(filtre("highpass", r.coupe, 0.7));
@@ -3513,12 +3536,16 @@ function brancherVoix() {
       bruit.connect(rend); rend.connect(vanne); vanne.connect(chuchote);
     }
     chuchote.connect(corps);
-    const doux = suite(audio.createDynamicsCompressor());
-    doux.threshold.value = -20; doux.knee.value = 12; doux.ratio.value = 2; doux.attack.value = 0.01; doux.release.value = 0.2;
-    const plafond = suite(audio.createDynamicsCompressor());
-    plafond.threshold.value = -8; plafond.knee.value = 0; plafond.ratio.value = 20; plafond.attack.value = 0.002; plafond.release.value = 0.15;
+    let plafond;
+    if (TEL) plafond = suite(limiteRapide(0.35, 0.5));                // téléphone : pas de compresseur (6 ms de retard chacun)
+    else {
+      const doux = suite(audio.createDynamicsCompressor());
+      doux.threshold.value = -20; doux.knee.value = 12; doux.ratio.value = 2; doux.attack.value = 0.01; doux.release.value = 0.2;
+      plafond = suite(audio.createDynamicsCompressor());
+      plafond.threshold.value = -8; plafond.knee.value = 0; plafond.ratio.value = 20; plafond.attack.value = 0.002; plafond.release.value = 0.15;
+    }
     // les compresseurs remontent d'eux-mêmes les sons faibles (souffle, retour des haut-parleurs) : « volume » le reprend
-    const sortie = noeud(gain(r.volume));
+    const sortie = noeud(gain(TEL ? r.volume * REGLAGES.voix.gain_tel_monstre : r.volume));
     plafond.connect(sortie);
     for (const [retard, force] of r.echo) {
       const d = noeud(audio.createDelay(0.5)), sourd = noeud(filtre("lowpass", 2400, 0.5)), v = noeud(gain(force));
@@ -3673,7 +3700,7 @@ function brancherVoix() {
     morte.connect(melange);
     if (hauteurPrete) {
       // la voix « normale » passe par la même porte anti-souffle (à un cheveu de sa hauteur : elle siffle moins en haut-parleurs)
-      const net = noeud(new AudioWorkletNode(audio, "monstre", { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [1, 1], processorOptions: { hauteur: r.normale, octave: 0 } }));
+      const net = noeud(new AudioWorkletNode(audio, "monstre", { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [1, 1], processorOptions: { hauteur: r.normale, octave: 0, court: TEL } }));
       net.stop = () => net.port.postMessage("fin");
       const bas = noeud(filtre("highpass", 120, 0.7)), bas2 = noeud(filtre("highpass", 120, 0.7)), normale = noeud(gain(0));
       sourceMicro.connect(net); net.connect(bas, 0); bas.connect(bas2); bas2.connect(normale); normale.connect(melange);
@@ -3694,7 +3721,7 @@ function brancherVoix() {
     if (!hauteurPrete) { bandeauTemporaire("Ce navigateur ne sait pas changer la hauteur de la voix."); }
     else {
       // porte anti-souffle (hauteur inchangée), puis la voix monte
-      const porte = new AudioWorkletNode(audio, "monstre", { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [1, 1], processorOptions: { hauteur: 1, octave: 0 } });
+      const porte = new AudioWorkletNode(audio, "monstre", { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [1, 1], processorOptions: { hauteur: 1, octave: 0, court: TEL } });
       porte.stop = () => porte.port.postMessage("fin");
       suite(porte);
       suite(filtre("highpass", 140, 0.7));
@@ -3846,6 +3873,7 @@ function fermerMicro() {
 }
 
 // Ouvre le micro seulement quand quelque chose en a besoin, le rend dès que plus rien ne s'en sert.
+let microRefuse = false, prochainEssaiMicro = 0;
 async function ajusterMicro() {
   if (!besoinsMicro.size) { fermerMicro(); return false; }
   if (micro?.getAudioTracks().some((t) => t.readyState !== "live")) fermerMicro();
@@ -3854,8 +3882,10 @@ async function ajusterMicro() {
   if (!audio) return false;
   ouvertureMicro ??= (async () => {
     try {
-      const flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
-      await audio.resume();
+      const flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, ...(TEL && { channelCount: 1, latency: 0 }) }, video: false });
+      // resume() peut rester en attente tant qu'aucun appui n'a débloqué le son : on n'attend pas plus de 2 s,
+      // le micro s'ouvre quand même et le son démarre dès le prochain appui (voir « surveillerSon »)
+      await Promise.race([audio.resume(), new Promise((ok) => setTimeout(ok, 2000))]).catch(() => {});
       await chargerHauteur();
       micro = flux;
       sourceMicro = audio.createMediaStreamSource(flux);
@@ -3865,6 +3895,7 @@ async function ajusterMicro() {
       return true;
     } catch (e) {
       console.warn("Micro indisponible.", e);
+      microRefuse = e?.name === "NotAllowedError" || e?.name === "SecurityError";
       bandeauTemporaire("🎤 Micro refusé ou introuvable.");
       return false;
     } finally { ouvertureMicro = null; }
@@ -3936,6 +3967,7 @@ function changerVoix(valeur) {
 // Clic sur un style : même si sa voix est déjà choisie, on remet tout en route (retour coupé, micro refusé la fois
 // d'avant, micro débranché ou changé), sinon le style resterait muet.
 function relancerVoix(valeur) {
+  microRefuse = false;
   ecoute.depuis = performance.now(); ecoute.prevenu = false;
   if (micro && micro.getAudioTracks().some((t) => t.readyState !== "live")) fermerMicro();
   if (voix !== valeur) { changerVoix(valeur); return; }
@@ -3945,6 +3977,24 @@ function relancerVoix(valeur) {
   besoinRetour(); brancherVoix(); reglerRetour();
   ajusterMicro().then((ouvert) => { reglerRetour(); actualiserBoutons(); if (ouvert) bandeauTemporaire("🎤 Parle ! Si ça siffle, mets un casque."); });
 }
+// Débloque le son et ouvre le micro dès le premier appui, puis veille : si le son ou le micro n'a pas démarré
+// (appui trop tôt, autorisation du micro arrivée après, application mise de côté), on réessaie tout seul.
+function geste() {
+  activerSon();
+  if (besoinsMicro.size && !micro && !ouvertureMicro) ajusterMicro().then(() => { reglerRetour(); actualiserBoutons(); });
+}
+for (const g of ["pointerup", "click", "touchend", "keydown"]) addEventListener(g, geste, { capture: true, passive: true });
+function surveillerSon() {
+  if (!audio || document.hidden) return;
+  if (!besoinsMicro.size) return;
+  if (audio.state !== "running") audio.resume().catch(() => {});
+  if (!micro && !ouvertureMicro && !microRefuse && performance.now() > prochainEssaiMicro) {
+    prochainEssaiMicro = performance.now() + 4000;
+    ajusterMicro().then(() => { reglerRetour(); actualiserBoutons(); });
+  }
+}
+setInterval(surveillerSon, 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) surveillerSon(); });
 // Micro ouvert mais totalement silencieux : on le dit, avec le nom du micro utilisé.
 const ecoute = { depuis: 0, prevenu: false };
 function surveillerEcoute() {
@@ -9289,6 +9339,7 @@ function dessiner(temps) {
   }
   cadrePret = null;
   const source = cadreAffiche?.image ?? video;
+  retardImage += ((cadreAffiche ? performance.now() - cadreAffiche.t : 0) - retardImage) * 0.1;
   // Image caméra en miroir.
   const miroirCamera = () => {
     ctx.save();
@@ -9438,16 +9489,27 @@ if (TEST.actif) {
     rendus: () => pistes.map((x) => x.rendu || x.points),
     segm,
     pistes: () => pistes,
+    filmSon: () => ({ imageMs: retardImage, filmMs: retardFilm ? retardFilm.delayTime.value * 1000 : null, chaineMs: retardChaineMs(), infos: infosSon() }),
   };
 }
 
 // ---------- Infos : chiffres à relever pour juger la fluidité ----------
 const panneauInfos = document.getElementById("infos"), texteInfos = document.getElementById("infos-texte"), boutonTel = document.getElementById("infos-tel");
+function infosSon() {
+  const ms = (v) => `${Math.round(v * 1000)} ms`;
+  return [
+    `Son : ${!audio ? "pas encore démarré (touche un bouton)" : audio.state === "running" ? "actif" : "suspendu (touche l'écran)"}${audio ? `, ${audio.sampleRate} Hz` : ""}`,
+    `Micro : ${micro ? "ouvert" : "fermé"}${retourCoupe ? " (retour de la voix coupé)" : ""}`,
+    `Voix active : ${voix ?? "normale"}`,
+    audio ? `Retard de la voix : environ ${Math.round(retardSonMs())} ms (sortie ${ms((audio.baseLatency || 0) + (audio.outputLatency || 0))} + traitement ${micro ? Math.round(retardChaineMs()) : 0} ms)` : "Retard de la voix : …",
+  ];
+}
 function majInfos() {
   if (panneauInfos.hidden) return;
   const f = fluidite, decoupage = besoinSegmentation();
   texteInfos.textContent = [
     `Version : ${NUMERO}`,
+    ...infosSon(),
     `Images par seconde : ${f.ips ? f.ips.toFixed(1) : "…"}`,
     `Caméra : ${video.videoWidth || "?"} × ${video.videoHeight || "?"}${f.camera ? `, ${Math.round(f.camera)} im/s` : ""}`,
     `Image de travail : ${ecran.width} × ${ecran.height}`,
@@ -9490,7 +9552,13 @@ const boutonVideo = document.getElementById("video-rec");
 const formats = document.getElementById("formats"), compteur = document.getElementById("rec"), cadre = document.getElementById("cadre");
 const FORMATS_VIDEO = ["video/mp4;codecs=avc1.64001F,mp4a.40.2", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"];
 const DUREE_VIDEO = 60;                                            // secondes
-let film = null, preparationFilm = false;
+let film = null, preparationFilm = false, retardFilm = null, minuteurSon = 0;
+// Retard à donner au son de la vidéo : âge de l'image affichée moins le retard que la voix a déjà pris.
+function reglerRetardFilm(net) {
+  if (!retardFilm) return;
+  const ms = Math.max(0, Math.min(300, retardImage - retardChaineMs() - 6));
+  if (net === true) retardFilm.delayTime.value = ms / 1000; else retardFilm.delayTime.setTargetAtTime(ms / 1000, audio.currentTime, 0.3);
+}
 
 // La partie 9:16 de l'écran, centrée en douceur sur le ou les visages.
 function cadrageVertical() {
@@ -9568,7 +9636,11 @@ async function demarrerVideo(forme) {
     if (audio) {
       await audio.resume();
       prise = audio.createMediaStreamDestination();
-      finaleVideo.sortie.connect(prise);                            // sons, ambiances et voix, déjà limités
+      // l'image affichée avec les effets a quelques dizaines de ms de retard sur la caméra : le son de la vidéo la suit
+      retardFilm = audio.createDelay(0.5);
+      finaleVideo.sortie.connect(retardFilm); retardFilm.connect(prise);   // sons, ambiances et voix, déjà limités
+      reglerRetardFilm(true);
+      minuteurSon = setInterval(reglerRetardFilm, 200);
       // un souffle inaudible en continu : sans lui, les silences manquent et le son se décale
       fond = audio.createConstantSource();
       fond.offset.value = 0.00002;
@@ -9590,7 +9662,8 @@ async function demarrerVideo(forme) {
       clearInterval(minuteur);
       clearTimeout(limite);
       flux.getTracks().forEach((t) => t.stop());
-      if (prise) { finaleVideo.sortie.disconnect(prise); fond.stop(); fond.disconnect(); }
+      clearInterval(minuteurSon);
+      if (prise) { finaleVideo.sortie.disconnect(retardFilm); retardFilm.disconnect(); fond.stop(); fond.disconnect(); }
       finFilm();
     };
     enregistreur.ondataavailable = (e) => { if (e.data.size) morceaux.push(e.data); };
